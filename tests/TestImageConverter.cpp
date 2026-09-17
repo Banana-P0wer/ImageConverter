@@ -17,6 +17,7 @@ private slots:
     void skipsExistingRealJpeg();
     void discoversSupportedImagesRecursively();
     void avoidsOverwritingExistingJpeg();
+    void skipsSourcesConvertedOnEarlierRun();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -121,6 +122,33 @@ void TestImageConverter::avoidsOverwritingExistingJpeg()
     QCOMPARE(plan.alreadyJpegCount, 1);
     QCOMPARE(plan.items.size(), 1);
     QVERIFY(plan.items[0].outputPath.endsWith(QStringLiteral("item_converted.jpg")));
+}
+
+void TestImageConverter::skipsSourcesConvertedOnEarlierRun()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage source(10, 10, QImage::Format_RGB32);
+    source.fill(Qt::cyan);
+    const QString pngPath = temporary.filePath(QStringLiteral("снимок.png"));
+    const QString webpPath = temporary.filePath(QStringLiteral("снимок.webp"));
+    QVERIFY(source.save(pngPath, "PNG"));
+    QVERIFY(source.save(webpPath, "WEBP"));
+
+    const ConversionPlan first = ImageConverter::plan({pngPath, webpPath});
+    QCOMPARE(first.items.size(), 2);
+    for (const ConversionPlanItem &item : first.items) {
+        const ConversionResult result = ImageConverter::convert(item.sourcePath, item.outputPath);
+        QVERIFY2(result.ok(), qPrintable(result.error));
+    }
+
+    const QStringList secondRunFiles = ImageConverter::discoverImages(temporary.path());
+    QCOMPARE(secondRunFiles.size(), 4);
+    const ConversionPlan second = ImageConverter::plan(secondRunFiles);
+    QCOMPARE(second.items.size(), 0);
+    QCOMPARE(second.alreadyConvertedCount, 2);
+    QCOMPARE(second.alreadyJpegCount, 2);
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)

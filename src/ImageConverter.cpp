@@ -21,30 +21,40 @@ bool isJpegFormat(QByteArray format)
     return format == "jpeg" || format == "jpg";
 }
 
-QString uniqueOutputPath(const QString &sourcePath, QSet<QString> &reserved)
+// Marker written into every JPEG this program creates, so later runs recognise their own output.
+const QString convertedFromKey = QStringLiteral("ConvertedFrom");
+
+bool isConvertedFrom(const QString &candidatePath, const QString &sourceFileName)
+{
+    QImageReader reader(candidatePath);
+    reader.setDecideFormatFromContent(true);
+    return reader.text(convertedFromKey).compare(sourceFileName, Qt::CaseInsensitive) == 0;
+}
+
+// Returns an empty string when an earlier run already converted this source.
+QString outputPathFor(const QString &sourcePath, QSet<QString> &reserved)
 {
     const QFileInfo sourceInfo(sourcePath);
     const QDir directory = sourceInfo.dir();
     const QString baseName = sourceInfo.completeBaseName();
 
-    auto isAvailable = [&reserved](const QString &candidate) {
-        return !reserved.contains(QFileInfo(candidate).absoluteFilePath().toCaseFolded())
-            && !QFileInfo::exists(candidate);
-    };
-
-    QString candidate = directory.filePath(baseName + QStringLiteral(".jpg"));
-    if (!isAvailable(candidate)) {
-        candidate = directory.filePath(baseName + QStringLiteral("_converted.jpg"));
+    for (int attempt = 0;; ++attempt) {
+        const QString candidate = directory.absoluteFilePath(
+            attempt == 0 ? baseName + QStringLiteral(".jpg")
+            : attempt == 1 ? baseName + QStringLiteral("_converted.jpg")
+            : QStringLiteral("%1_converted_%2.jpg").arg(baseName).arg(attempt));
+        if (QFileInfo::exists(candidate)) {
+            if (isConvertedFrom(candidate, sourceInfo.fileName())) {
+                return {};
+            }
+            continue;
+        }
+        if (reserved.contains(candidate.toCaseFolded())) {
+            continue;
+        }
+        reserved.insert(candidate.toCaseFolded());
+        return candidate;
     }
-    int suffix = 2;
-    while (!isAvailable(candidate)) {
-        candidate = directory.filePath(
-            QStringLiteral("%1_converted_%2.jpg").arg(baseName).arg(suffix++));
-    }
-
-    candidate = QFileInfo(candidate).absoluteFilePath();
-    reserved.insert(candidate.toCaseFolded());
-    return candidate;
 }
 
 } // namespace
@@ -121,10 +131,12 @@ ConversionPlan ImageConverter::plan(const QStringList &sourcePaths)
             continue;
         }
 
-        result.items.append({
-            sourceInfo.absoluteFilePath(),
-            uniqueOutputPath(sourceInfo.absoluteFilePath(), reserved)
-        });
+        const QString outputPath = outputPathFor(sourceInfo.absoluteFilePath(), reserved);
+        if (outputPath.isEmpty()) {
+            ++result.alreadyConvertedCount;
+            continue;
+        }
+        result.items.append({sourceInfo.absoluteFilePath(), outputPath});
     }
     return result;
 }
@@ -176,6 +188,7 @@ ConversionResult ImageConverter::convert(
     QImageWriter writer(&output, "jpg");
     writer.setQuality(95);
     writer.setOptimizedWrite(true);
+    writer.setText(convertedFromKey, QFileInfo(sourcePath).fileName());
     if (!writer.write(flattened)) {
         const QString error = writer.errorString();
         output.cancelWriting();

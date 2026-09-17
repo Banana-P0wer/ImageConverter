@@ -12,6 +12,7 @@ struct ConversionPlanItem {
 struct ConversionPlan {
     QList<ConversionPlanItem> items;
     int alreadyJpegCount = 0;
+    int alreadyConvertedCount = 0;
     QStringList errors;
 };
 

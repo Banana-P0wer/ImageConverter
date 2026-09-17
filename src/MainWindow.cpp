@@ -185,9 +185,11 @@ void MainWindow::processImages()
     progress.setValue(plan.items.size());
 
     QString summary = QStringLiteral(
-        "Создано JPEG: %1\nУже были настоящими JPG: %2\nОшибок: %3")
+        "Создано JPEG: %1\nУже были настоящими JPG: %2\n"
+        "Уже сконвертированы ранее: %3\nОшибок: %4")
         .arg(converted)
         .arg(plan.alreadyJpegCount)
+        .arg(plan.alreadyConvertedCount)
         .arg(errors.size());
     if (cancelled) {
         summary.prepend(QStringLiteral("Обработка отменена.\n\n"));
