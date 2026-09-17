@@ -1,0 +1,170 @@
+[CmdletBinding()]
+param(
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+
+$projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$documentsDir = Split-Path -Parent $projectDir
+$supportRoot = Join-Path $documentsDir 'Image program\tools'
+$qtRoot = if ($env:IMAGE_CONVERTER_QT_ROOT) {
+    $env:IMAGE_CONVERTER_QT_ROOT
+} else {
+    Join-Path $supportRoot 'msys64\ucrt64'
+}
+$toolBin = Join-Path $qtRoot 'bin'
+$pluginRoot = Join-Path $qtRoot 'share\qt5\plugins'
+$buildScript = Join-Path $projectDir 'build-windows.ps1'
+$dependencyReader = Join-Path $toolBin 'objdump.exe'
+$builtExe = Join-Path $projectDir 'build\bin\ImageConverter.exe'
+$distRoot = Join-Path $projectDir 'dist'
+$portableDir = Join-Path $distRoot 'ImageConverter'
+$portableExe = Join-Path $portableDir 'ImageConverter.exe'
+$archivePath = Join-Path $distRoot 'ImageConverter-Windows10-1607-x64.zip'
+$installerScript = Join-Path $projectDir 'packaging\windows-installer.iss'
+$innoCompiler = Join-Path $supportRoot 'inno\ISCC.exe'
+$installerPath = Join-Path $distRoot 'ImageConverter-Setup-Windows10-1607-x64.exe'
+
+$distRootFull = [System.IO.Path]::GetFullPath($distRoot)
+$portableDirFull = [System.IO.Path]::GetFullPath($portableDir)
+$expectedPrefix = $distRootFull.TrimEnd('\') + '\'
+if (-not $portableDirFull.StartsWith(
+        $expectedPrefix,
+        [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Unsafe portable output path: $portableDirFull"
+}
+
+if (-not $SkipBuild) {
+    & $buildScript
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Build before packaging failed.'
+    }
+}
+
+$runtimeFiles = @(
+    (Join-Path $toolBin 'Qt5Core.dll'),
+    (Join-Path $toolBin 'Qt5Gui.dll'),
+    (Join-Path $toolBin 'Qt5Widgets.dll')
+)
+$pluginFiles = @{
+    'platforms\qwindows.dll' = Join-Path $pluginRoot 'platforms\qwindows.dll'
+    'imageformats\qjpeg.dll' = Join-Path $pluginRoot 'imageformats\qjpeg.dll'
+    'imageformats\qwebp.dll' = Join-Path $pluginRoot 'imageformats\qwebp.dll'
+    'styles\qwindowsvistastyle.dll' = Join-Path $pluginRoot 'styles\qwindowsvistastyle.dll'
+}
+
+foreach ($requiredFile in @(
+        $dependencyReader,
+        $builtExe,
+        $installerScript
+    ) + $runtimeFiles + $pluginFiles.Values) {
+    if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
+        throw "Packaging input not found: $requiredFile"
+    }
+}
+
+if (-not (Test-Path -LiteralPath $distRoot -PathType Container)) {
+    New-Item -ItemType Directory -Path $distRoot | Out-Null
+}
+if (Test-Path -LiteralPath $portableDir) {
+    Remove-Item -LiteralPath $portableDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path $portableDir | Out-Null
+
+Copy-Item -LiteralPath $builtExe -Destination $portableExe
+foreach ($runtimeFile in $runtimeFiles) {
+    Copy-Item -LiteralPath $runtimeFile -Destination $portableDir
+}
+foreach ($relativePath in $pluginFiles.Keys) {
+    $destination = Join-Path $portableDir $relativePath
+    $destinationDirectory = Split-Path -Parent $destination
+    if (-not (Test-Path -LiteralPath $destinationDirectory -PathType Container)) {
+        New-Item -ItemType Directory -Path $destinationDirectory | Out-Null
+    }
+    Copy-Item -LiteralPath $pluginFiles[$relativePath] -Destination $destination
+}
+
+$deployedNames = @{}
+$dependencyQueue = [System.Collections.Generic.Queue[System.IO.FileInfo]]::new()
+Get-ChildItem -LiteralPath $portableDir -Recurse -File |
+    Where-Object { $_.Extension -in @('.exe', '.dll') } |
+    ForEach-Object {
+        $deployedNames[$_.Name.ToLowerInvariant()] = $true
+        $dependencyQueue.Enqueue($_)
+    }
+
+while ($dependencyQueue.Count -gt 0) {
+    $binary = $dependencyQueue.Dequeue()
+    $dependencyLines = & $dependencyReader -p $binary.FullName |
+        Select-String -Pattern '^\s*DLL Name:\s*(.+)$'
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not inspect dependencies of $($binary.FullName)"
+    }
+
+    foreach ($line in $dependencyLines) {
+        $dependencyName = $line.Matches[0].Groups[1].Value.Trim()
+        $dependencyKey = $dependencyName.ToLowerInvariant()
+        if ($deployedNames.ContainsKey($dependencyKey)) {
+            continue
+        }
+
+        $toolDependency = Join-Path $toolBin $dependencyName
+        if (Test-Path -LiteralPath $toolDependency -PathType Leaf) {
+            $copiedDependency = Copy-Item -LiteralPath $toolDependency `
+                -Destination (Join-Path $portableDir $dependencyName) -PassThru
+            $deployedNames[$dependencyKey] = $true
+            $dependencyQueue.Enqueue($copiedDependency)
+            continue
+        }
+
+        $systemDependency = Join-Path $env:SystemRoot "System32\$dependencyName"
+        $isApiSet = $dependencyName -match '^(api|ext)-ms-win-'
+        if ($isApiSet -or (Test-Path -LiteralPath $systemDependency -PathType Leaf)) {
+            $deployedNames[$dependencyKey] = $true
+            continue
+        }
+
+        throw "Unresolved runtime dependency: $dependencyName (used by $($binary.Name))"
+    }
+}
+
+foreach ($binary in Get-ChildItem -LiteralPath $portableDir -Recurse -File |
+        Where-Object { $_.Extension -in @('.exe', '.dll') }) {
+    if (& $dependencyReader -p $binary.FullName |
+        Select-String -SimpleMatch 'SetThreadDescription') {
+        throw "Windows 10 1607-incompatible import in $($binary.Name)"
+    }
+}
+
+if (Test-Path -LiteralPath $archivePath) {
+    Remove-Item -LiteralPath $archivePath -Force
+}
+Compress-Archive -LiteralPath $portableDir -DestinationPath $archivePath -CompressionLevel Optimal
+
+if (Test-Path -LiteralPath $installerPath) {
+    Remove-Item -LiteralPath $installerPath -Force
+}
+if (Test-Path -LiteralPath $innoCompiler -PathType Leaf) {
+    & $innoCompiler /Qp $installerScript
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Installer compilation failed.'
+    }
+    if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+        throw "Installer output not found: $installerPath"
+    }
+    if (& $dependencyReader -p $installerPath |
+        Select-String -SimpleMatch 'SetThreadDescription') {
+        throw 'Windows 10 1607-incompatible import in installer.'
+    }
+}
+else {
+    Write-Warning "Inno Setup compiler not found; installer was skipped: $innoCompiler"
+}
+
+Write-Host ''
+Write-Host "Portable folder: $portableDir"
+Write-Host "Transfer archive: $archivePath"
+if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
+    Write-Host "Single-file installer: $installerPath"
+}

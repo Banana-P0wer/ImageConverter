@@ -1,0 +1,127 @@
+#include "ImageConverter.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QImageReader>
+#include <QTemporaryDir>
+#include <QtTest>
+
+class TestImageConverter final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void convertsPngToRealJpegWithoutResizing();
+    void detectsContentInsteadOfTrustingExtension();
+    void skipsExistingRealJpeg();
+    void discoversSupportedImagesRecursively();
+    void avoidsOverwritingExistingJpeg();
+};
+
+void TestImageConverter::convertsPngToRealJpegWithoutResizing()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage source(12, 8, QImage::Format_ARGB32);
+    source.fill(Qt::transparent);
+    source.setPixelColor(6, 4, Qt::red);
+    const QString sourcePath = temporary.filePath(QStringLiteral("product.png"));
+    QVERIFY(source.save(sourcePath, "PNG"));
+
+    const ConversionPlan plan = ImageConverter::plan({sourcePath});
+    QCOMPARE(plan.items.size(), 1);
+    const ConversionResult result = ImageConverter::convert(
+        plan.items[0].sourcePath,
+        plan.items[0].outputPath);
+    QVERIFY2(result.ok(), qPrintable(result.error));
+    QVERIFY(QFileInfo::exists(sourcePath));
+    QCOMPARE(QImageReader::imageFormat(result.outputPath).toLower(), QByteArray("jpeg"));
+
+    const QImage converted(result.outputPath);
+    QCOMPARE(converted.size(), source.size());
+    QVERIFY(converted.pixelColor(0, 0).red() > 245);
+    QVERIFY(converted.pixelColor(0, 0).green() > 245);
+    QVERIFY(converted.pixelColor(0, 0).blue() > 245);
+}
+
+void TestImageConverter::detectsContentInsteadOfTrustingExtension()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage source(9, 7, QImage::Format_RGB32);
+    source.fill(Qt::blue);
+    const QString fakeJpeg = temporary.filePath(QStringLiteral("fake.jpg"));
+    QVERIFY(source.save(fakeJpeg, "PNG"));
+    QVERIFY(!ImageConverter::isActualJpeg(fakeJpeg));
+
+    const ConversionPlan plan = ImageConverter::plan({fakeJpeg});
+    QCOMPARE(plan.items.size(), 1);
+    QVERIFY(plan.items[0].outputPath.endsWith(QStringLiteral("fake_converted.jpg")));
+    const ConversionResult result = ImageConverter::convert(
+        plan.items[0].sourcePath,
+        plan.items[0].outputPath);
+    QVERIFY2(result.ok(), qPrintable(result.error));
+    QCOMPARE(QImageReader::imageFormat(result.outputPath).toLower(), QByteArray("jpeg"));
+}
+
+void TestImageConverter::skipsExistingRealJpeg()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage source(10, 10, QImage::Format_RGB32);
+    source.fill(Qt::green);
+    const QString jpegPath = temporary.filePath(QStringLiteral("ready.jpg"));
+    QVERIFY(source.save(jpegPath, "JPG"));
+    QVERIFY(ImageConverter::isActualJpeg(jpegPath));
+
+    const ConversionPlan plan = ImageConverter::plan({jpegPath});
+    QCOMPARE(plan.items.size(), 0);
+    QCOMPARE(plan.alreadyJpegCount, 1);
+}
+
+void TestImageConverter::discoversSupportedImagesRecursively()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QDir root(temporary.path());
+    QVERIFY(root.mkdir(QStringLiteral("nested")));
+
+    QImage source(6, 4, QImage::Format_RGB32);
+    source.fill(Qt::yellow);
+    QVERIFY(source.save(root.filePath(QStringLiteral("top.WEBP")), "WEBP"));
+    QVERIFY(source.save(root.filePath(QStringLiteral("nested/lower.JPEG")), "JPG"));
+    QFile text(root.filePath(QStringLiteral("nested/note.txt")));
+    QVERIFY(text.open(QIODevice::WriteOnly));
+    text.write("not an image");
+    text.close();
+
+    const QStringList files = ImageConverter::discoverImages(temporary.path());
+    QCOMPARE(files.size(), 2);
+    QVERIFY(files[0].endsWith(QStringLiteral("lower.JPEG"))
+        || files[1].endsWith(QStringLiteral("lower.JPEG")));
+}
+
+void TestImageConverter::avoidsOverwritingExistingJpeg()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage source(10, 10, QImage::Format_RGB32);
+    source.fill(Qt::magenta);
+    const QString pngPath = temporary.filePath(QStringLiteral("item.png"));
+    const QString jpegPath = temporary.filePath(QStringLiteral("item.jpg"));
+    QVERIFY(source.save(pngPath, "PNG"));
+    QVERIFY(source.save(jpegPath, "JPG"));
+
+    const ConversionPlan plan = ImageConverter::plan({jpegPath, pngPath});
+    QCOMPARE(plan.alreadyJpegCount, 1);
+    QCOMPARE(plan.items.size(), 1);
+    QVERIFY(plan.items[0].outputPath.endsWith(QStringLiteral("item_converted.jpg")));
+}
+
+QTEST_GUILESS_MAIN(TestImageConverter)
+#include "TestImageConverter.moc"
