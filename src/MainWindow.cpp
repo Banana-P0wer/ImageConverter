@@ -68,19 +68,19 @@ void MainWindow::buildUi()
     root->addStretch();
 
     auto *bottomRow = new QHBoxLayout;
-    auto *cancelButton = new QPushButton(QStringLiteral("Отмена"));
+    auto *closeButton = new QPushButton(QStringLiteral("Закрыть"));
     processButton_ = new QPushButton(QStringLiteral("Обработать"));
-    cancelButton->setMinimumWidth(150);
+    closeButton->setMinimumWidth(150);
     processButton_->setMinimumWidth(150);
     processButton_->setEnabled(false);
     bottomRow->addStretch();
-    bottomRow->addWidget(cancelButton);
+    bottomRow->addWidget(closeButton);
     bottomRow->addSpacing(18);
     bottomRow->addWidget(processButton_);
     bottomRow->addStretch();
     root->addLayout(bottomRow);
 
-    connect(cancelButton, &QPushButton::clicked, this, &QWidget::close);
+    connect(closeButton, &QPushButton::clicked, this, &QWidget::close);
     setCentralWidget(central);
 }
 
