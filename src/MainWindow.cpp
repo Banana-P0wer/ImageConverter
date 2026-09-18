@@ -20,7 +20,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     buildUi();
     connectUi();
-    setFolderMode(true);
+    folderModeButton_->setChecked(true);
 }
 
 void MainWindow::buildUi()
@@ -86,10 +86,8 @@ void MainWindow::buildUi()
 
 void MainWindow::connectUi()
 {
-    connect(folderModeButton_, &QPushButton::clicked,
-            this, [this] { setFolderMode(true); });
-    connect(imageModeButton_, &QPushButton::clicked,
-            this, [this] { setFolderMode(false); });
+    // toggled fires only on a real mode change, so clicking the active mode keeps the selection.
+    connect(folderModeButton_, &QPushButton::toggled, this, &MainWindow::setFolderMode);
     connect(browseButton_, &QPushButton::clicked, this, &MainWindow::chooseInput);
     connect(processButton_, &QPushButton::clicked, this, &MainWindow::processImages);
 }
@@ -97,8 +95,6 @@ void MainWindow::connectUi()
 void MainWindow::setFolderMode(bool folderMode)
 {
     folderMode_ = folderMode;
-    folderModeButton_->setChecked(folderMode_);
-    imageModeButton_->setChecked(!folderMode_);
     pathCaption_->setText(folderMode_
         ? QStringLiteral("Путь к папке")
         : QStringLiteral("Путь к картинке"));
