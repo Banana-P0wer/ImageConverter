@@ -82,6 +82,12 @@ void TestImageConverter::skipsExistingRealJpeg()
     const ConversionPlan plan = ImageConverter::plan({jpegPath});
     QCOMPARE(plan.items.size(), 0);
     QCOMPARE(plan.alreadyJpegCount, 1);
+
+    const QString jpegExtensionPath = temporary.filePath(QStringLiteral("photo.JPEG"));
+    QVERIFY(source.save(jpegExtensionPath, "JPG"));
+    const ConversionPlan jpegExtensionPlan = ImageConverter::plan({jpegExtensionPath});
+    QCOMPARE(jpegExtensionPlan.items.size(), 0);
+    QCOMPARE(jpegExtensionPlan.alreadyJpegCount, 1);
 }
 
 void TestImageConverter::discoversSupportedImagesRecursively()

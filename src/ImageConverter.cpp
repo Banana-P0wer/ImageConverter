@@ -125,8 +125,7 @@ ConversionPlan ImageConverter::plan(const QStringList &sourcePaths)
             continue;
         }
 
-        if (sourceInfo.suffix().compare(QStringLiteral("jpg"), Qt::CaseInsensitive) == 0
-            && isActualJpeg(sourcePath)) {
+        if (isJpegFormat(sourceInfo.suffix().toLatin1()) && isActualJpeg(sourcePath)) {
             ++result.alreadyJpegCount;
             continue;
         }
