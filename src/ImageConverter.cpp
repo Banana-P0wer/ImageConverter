@@ -142,8 +142,14 @@ ConversionPlan ImageConverter::plan(const QStringList &sourcePaths)
 
 ConversionResult ImageConverter::convert(
     const QString &sourcePath,
-    const QString &outputPath)
+    const QString &outputPath,
+    const std::atomic_bool *cancelRequested)
 {
+    const auto isCancelled = [cancelRequested] {
+        return cancelRequested && cancelRequested->load();
+    };
+    const ConversionResult cancelledResult {{}, QStringLiteral("Отменено")};
+
     QImageReader reader(sourcePath);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
@@ -161,6 +167,9 @@ ConversionResult ImageConverter::convert(
     }
     if (static_cast<qint64>(source.width()) * source.height() > maximumInputPixels) {
         return {{}, QStringLiteral("Изображение слишком большое для безопасной обработки")};
+    }
+    if (isCancelled()) {
+        return cancelledResult;
     }
 
     QImage flattened(source.size(), QImage::Format_RGB32);
@@ -192,6 +201,10 @@ ConversionResult ImageConverter::convert(
         const QString error = writer.errorString();
         output.cancelWriting();
         return {{}, error};
+    }
+    if (isCancelled()) {
+        output.cancelWriting();
+        return cancelledResult;
     }
     if (!output.commit()) {
         return {{}, output.errorString()};

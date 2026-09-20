@@ -15,6 +15,10 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include <atomic>
+#include <chrono>
+#include <future>
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
@@ -146,6 +150,7 @@ void MainWindow::processImages()
     int converted = 0;
     QStringList errors = plan.errors;
     bool cancelled = false;
+    std::atomic_bool cancelRequested {false};
 
     QProgressDialog progress(
         QStringLiteral("Конвертация изображений…"),
@@ -166,16 +171,25 @@ void MainWindow::processImages()
         progress.setLabelText(
             QStringLiteral("Конвертация: %1").arg(QFileInfo(item.sourcePath).fileName()));
         progress.setValue(index);
-        QApplication::processEvents();
 
-        const ConversionResult result = ImageConverter::convert(
-            item.sourcePath,
-            item.outputPath);
+        // Convert on a worker thread so the window stays responsive and Cancel works mid-file.
+        auto pending = std::async(std::launch::async, [&item, &cancelRequested] {
+            return ImageConverter::convert(item.sourcePath, item.outputPath, &cancelRequested);
+        });
+        while (pending.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready) {
+            QApplication::processEvents();
+            cancelRequested = progress.wasCanceled();
+        }
+        const ConversionResult result = pending.get();
         if (result.ok()) {
             ++converted;
-        } else {
+        } else if (!cancelRequested) {
             errors.append(QStringLiteral("%1 — %2")
                 .arg(QFileInfo(item.sourcePath).fileName(), result.error));
+        }
+        if (cancelRequested) {
+            cancelled = true;
+            break;
         }
     }
     progress.setValue(plan.items.size());

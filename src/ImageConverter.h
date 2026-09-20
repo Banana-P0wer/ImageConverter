@@ -4,6 +4,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <atomic>
+
 struct ConversionPlanItem {
     QString sourcePath;
     QString outputPath;
@@ -31,5 +33,6 @@ public:
     [[nodiscard]] static ConversionPlan plan(const QStringList &sourcePaths);
     [[nodiscard]] static ConversionResult convert(
         const QString &sourcePath,
-        const QString &outputPath);
+        const QString &outputPath,
+        const std::atomic_bool *cancelRequested = nullptr);
 };

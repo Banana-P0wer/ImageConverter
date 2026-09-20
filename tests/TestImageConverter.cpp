@@ -18,6 +18,7 @@ private slots:
     void discoversSupportedImagesRecursively();
     void avoidsOverwritingExistingJpeg();
     void skipsSourcesConvertedOnEarlierRun();
+    void cancelledConversionLeavesNoOutput();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -155,6 +156,23 @@ void TestImageConverter::skipsSourcesConvertedOnEarlierRun()
     QCOMPARE(second.items.size(), 0);
     QCOMPARE(second.alreadyConvertedCount, 2);
     QCOMPARE(second.alreadyJpegCount, 2);
+}
+
+void TestImageConverter::cancelledConversionLeavesNoOutput()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage source(10, 10, QImage::Format_RGB32);
+    source.fill(Qt::red);
+    const QString pngPath = temporary.filePath(QStringLiteral("cancel.png"));
+    QVERIFY(source.save(pngPath, "PNG"));
+    const QString outputPath = temporary.filePath(QStringLiteral("cancel.jpg"));
+
+    const std::atomic_bool cancelRequested {true};
+    const ConversionResult result = ImageConverter::convert(pngPath, outputPath, &cancelRequested);
+    QVERIFY(!result.ok());
+    QVERIFY(!QFileInfo::exists(outputPath));
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)
