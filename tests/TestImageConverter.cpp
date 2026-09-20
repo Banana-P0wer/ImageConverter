@@ -155,7 +155,7 @@ void TestImageConverter::skipsSourcesConvertedOnEarlierRun()
     const ConversionPlan second = ImageConverter::plan(secondRunFiles);
     QCOMPARE(second.items.size(), 0);
     QCOMPARE(second.alreadyConvertedCount, 2);
-    QCOMPARE(second.alreadyJpegCount, 2);
+    QCOMPARE(second.alreadyJpegCount, 0);
 }
 
 void TestImageConverter::cancelledConversionLeavesNoOutput()

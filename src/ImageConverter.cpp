@@ -24,11 +24,11 @@ bool isJpegFormat(QByteArray format)
 // Marker written into every JPEG this program creates, so later runs recognise their own output.
 const QString convertedFromKey = QStringLiteral("ConvertedFrom");
 
-bool isConvertedFrom(const QString &candidatePath, const QString &sourceFileName)
+QString convertedFrom(const QString &jpegPath)
 {
-    QImageReader reader(candidatePath);
+    QImageReader reader(jpegPath);
     reader.setDecideFormatFromContent(true);
-    return reader.text(convertedFromKey).compare(sourceFileName, Qt::CaseInsensitive) == 0;
+    return reader.text(convertedFromKey);
 }
 
 // Returns an empty string when an earlier run already converted this source.
@@ -44,7 +44,7 @@ QString outputPathFor(const QString &sourcePath, QSet<QString> &reserved)
             : attempt == 1 ? baseName + QStringLiteral("_converted.jpg")
             : QStringLiteral("%1_converted_%2.jpg").arg(baseName).arg(attempt));
         if (QFileInfo::exists(candidate)) {
-            if (isConvertedFrom(candidate, sourceInfo.fileName())) {
+            if (convertedFrom(candidate).compare(sourceInfo.fileName(), Qt::CaseInsensitive) == 0) {
                 return {};
             }
             continue;
@@ -126,7 +126,10 @@ ConversionPlan ImageConverter::plan(const QStringList &sourcePaths)
         }
 
         if (isJpegFormat(sourceInfo.suffix().toLatin1()) && isActualJpeg(sourcePath)) {
-            ++result.alreadyJpegCount;
+            // Output of an earlier run is not one of the user's pictures.
+            if (convertedFrom(sourcePath).isEmpty()) {
+                ++result.alreadyJpegCount;
+            }
             continue;
         }
 
