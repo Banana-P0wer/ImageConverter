@@ -20,6 +20,7 @@ private slots:
     void skipsSourcesConvertedOnEarlierRun();
     void cancelledConversionLeavesNoOutput();
     void warnsWhenAnimationIsFlattened();
+    void reportsReadErrorsInRussian();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -204,6 +205,22 @@ void TestImageConverter::warnsWhenAnimationIsFlattened()
         stillPath, temporary.filePath(QStringLiteral("still.jpg")));
     QVERIFY2(single.ok(), qPrintable(single.error));
     QVERIFY(single.warning.isEmpty());
+}
+
+void TestImageConverter::reportsReadErrorsInRussian()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    const QString brokenPath = temporary.filePath(QStringLiteral("broken.png"));
+    QFile broken(brokenPath);
+    QVERIFY(broken.open(QIODevice::WriteOnly));
+    broken.write("not an image");
+    broken.close();
+
+    const ConversionResult result = ImageConverter::convert(
+        brokenPath, temporary.filePath(QStringLiteral("broken.jpg")));
+    QCOMPARE(result.error, QStringLiteral("Файл повреждён или не является изображением"));
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)

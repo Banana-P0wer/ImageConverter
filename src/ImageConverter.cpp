@@ -24,6 +24,22 @@ bool isJpegFormat(QByteArray format)
 // Marker written into every JPEG this program creates, so later runs recognise their own output.
 const QString convertedFromKey = QStringLiteral("ConvertedFrom");
 
+// Qt ships its own messages in English only; the toolchain has no Qt translations.
+QString readErrorText(QImageReader::ImageReaderError error)
+{
+    switch (error) {
+    case QImageReader::FileNotFoundError:
+        return QStringLiteral("Файл не найден");
+    case QImageReader::DeviceError:
+        return QStringLiteral("Не удалось прочитать файл");
+    case QImageReader::UnsupportedFormatError:
+    case QImageReader::InvalidDataError:
+        return QStringLiteral("Файл повреждён или не является изображением");
+    default:
+        return QStringLiteral("Не удалось прочитать изображение");
+    }
+}
+
 QString convertedFrom(const QString &jpegPath)
 {
     QImageReader reader(jpegPath);
@@ -167,7 +183,7 @@ ConversionResult ImageConverter::convert(
     const bool animated = reader.imageCount() > 1;
     const QImage source = reader.read();
     if (source.isNull()) {
-        return {{}, reader.errorString()};
+        return {{}, readErrorText(reader.error())};
     }
     if (static_cast<qint64>(source.width()) * source.height() > maximumInputPixels) {
         return {{}, QStringLiteral("Изображение слишком большое для безопасной обработки")};
@@ -202,9 +218,8 @@ ConversionResult ImageConverter::convert(
     writer.setOptimizedWrite(true);
     writer.setText(convertedFromKey, QFileInfo(sourcePath).fileName());
     if (!writer.write(flattened)) {
-        const QString error = writer.errorString();
         output.cancelWriting();
-        return {{}, error};
+        return {{}, QStringLiteral("Не удалось записать JPEG")};
     }
     if (isCancelled()) {
         output.cancelWriting();
