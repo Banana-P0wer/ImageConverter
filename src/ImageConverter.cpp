@@ -164,6 +164,7 @@ ConversionResult ImageConverter::convert(
         return {{}, QStringLiteral("Изображение слишком большое для безопасной обработки")};
     }
 
+    const bool animated = reader.imageCount() > 1;
     const QImage source = reader.read();
     if (source.isNull()) {
         return {{}, reader.errorString()};
@@ -212,5 +213,9 @@ ConversionResult ImageConverter::convert(
     if (!output.commit()) {
         return {{}, output.errorString()};
     }
-    return {QFileInfo(outputPath).absoluteFilePath(), {}};
+    return {
+        QFileInfo(outputPath).absoluteFilePath(),
+        {},
+        animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString()
+    };
 }

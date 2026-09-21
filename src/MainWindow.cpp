@@ -149,6 +149,7 @@ void MainWindow::processImages()
     const ConversionPlan plan = ImageConverter::plan(sourceFiles);
     int converted = 0;
     QStringList errors = plan.errors;
+    QStringList warnings;
     bool cancelled = false;
     std::atomic_bool cancelRequested {false};
 
@@ -183,6 +184,10 @@ void MainWindow::processImages()
         const ConversionResult result = pending.get();
         if (result.ok()) {
             ++converted;
+            if (!result.warning.isEmpty()) {
+                warnings.append(QStringLiteral("%1 — %2")
+                    .arg(QFileInfo(item.sourcePath).fileName(), result.warning));
+            }
         } else if (!cancelRequested) {
             errors.append(QStringLiteral("%1 — %2")
                 .arg(QFileInfo(item.sourcePath).fileName(), result.error));
@@ -207,6 +212,10 @@ void MainWindow::processImages()
     if (!errors.isEmpty()) {
         summary += QStringLiteral("\n\nПервые ошибки:\n");
         summary += errors.mid(0, 10).join(QLatin1Char('\n'));
+    }
+    if (!warnings.isEmpty()) {
+        summary += QStringLiteral("\n\nПредупреждения:\n");
+        summary += warnings.mid(0, 10).join(QLatin1Char('\n'));
     }
     summary += QStringLiteral("\n\nИсходные файлы не изменены.");
 

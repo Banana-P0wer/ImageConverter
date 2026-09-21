@@ -19,6 +19,7 @@ private slots:
     void avoidsOverwritingExistingJpeg();
     void skipsSourcesConvertedOnEarlierRun();
     void cancelledConversionLeavesNoOutput();
+    void warnsWhenAnimationIsFlattened();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -173,6 +174,36 @@ void TestImageConverter::cancelledConversionLeavesNoOutput()
     const ConversionResult result = ImageConverter::convert(pngPath, outputPath, &cancelRequested);
     QVERIFY(!result.ok());
     QVERIFY(!QFileInfo::exists(outputPath));
+}
+
+void TestImageConverter::warnsWhenAnimationIsFlattened()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    // Two 4x4 frames made with img2webp; Qt cannot write animated WebP itself.
+    const QByteArray animatedWebp = QByteArray::fromBase64(
+        "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAD/////AABBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJW"
+        "UDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQA=");
+    const QString animatedPath = temporary.filePath(QStringLiteral("anim.webp"));
+    QFile file(animatedPath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(animatedWebp);
+    file.close();
+
+    const ConversionResult animated = ImageConverter::convert(
+        animatedPath, temporary.filePath(QStringLiteral("anim.jpg")));
+    QVERIFY2(animated.ok(), qPrintable(animated.error));
+    QVERIFY(!animated.warning.isEmpty());
+
+    QImage still(4, 4, QImage::Format_RGB32);
+    still.fill(Qt::red);
+    const QString stillPath = temporary.filePath(QStringLiteral("still.webp"));
+    QVERIFY(still.save(stillPath, "WEBP"));
+    const ConversionResult single = ImageConverter::convert(
+        stillPath, temporary.filePath(QStringLiteral("still.jpg")));
+    QVERIFY2(single.ok(), qPrintable(single.error));
+    QVERIFY(single.warning.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)

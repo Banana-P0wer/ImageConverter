@@ -21,6 +21,7 @@ struct ConversionPlan {
 struct ConversionResult {
     QString outputPath;
     QString error;
+    QString warning;
 
     [[nodiscard]] bool ok() const { return error.isEmpty(); }
 };
