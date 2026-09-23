@@ -16,11 +16,15 @@ add_library(converter_core
 target_include_directories(converter_core PUBLIC src)
 target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui)
 
-add_executable(image-converter WIN32
-    src/main.cpp
+add_library(converter_ui
     src/MainWindow.cpp
 )
-target_link_libraries(image-converter PRIVATE converter_core Qt5::Widgets)
+target_link_libraries(converter_ui PUBLIC converter_core Qt5::Widgets)
+
+add_executable(image-converter WIN32
+    src/main.cpp
+)
+target_link_libraries(image-converter PRIVATE converter_ui)
 set_target_properties(image-converter PROPERTIES OUTPUT_NAME "ImageConverter")
 
 enable_testing()
@@ -29,10 +33,6 @@ add_executable(test_image_converter tests/TestImageConverter.cpp)
 target_link_libraries(test_image_converter PRIVATE converter_core Qt5::Test)
 add_test(NAME image_converter COMMAND test_image_converter)
 
-add_executable(test_main_window
-    tests/TestMainWindow.cpp
-    src/MainWindow.cpp
-)
-target_include_directories(test_main_window PRIVATE src)
-target_link_libraries(test_main_window PRIVATE converter_core Qt5::Widgets Qt5::Test)
+add_executable(test_main_window tests/TestMainWindow.cpp)
+target_link_libraries(test_main_window PRIVATE converter_ui Qt5::Test)
 add_test(NAME main_window COMMAND test_main_window)
