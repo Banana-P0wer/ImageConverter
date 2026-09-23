@@ -25,6 +25,12 @@ $archivePath = Join-Path $distRoot 'ImageConverter-Windows10-1607-x64.zip'
 $installerScript = Join-Path $projectDir 'packaging\windows-installer.iss'
 $innoCompiler = Join-Path $supportRoot 'inno\ISCC.exe'
 $installerPath = Join-Path $distRoot 'ImageConverter-Setup-Windows10-1607-x64.exe'
+$versionMatch = Select-String -LiteralPath (Join-Path $projectDir 'CMakeLists.txt') `
+    -Pattern 'project\(ImageConverter VERSION ([0-9.]+)'
+if (-not $versionMatch) {
+    throw 'Project version not found in CMakeLists.txt'
+}
+$appVersion = $versionMatch.Matches[0].Groups[1].Value
 
 $distRootFull = [System.IO.Path]::GetFullPath($distRoot)
 $portableDirFull = [System.IO.Path]::GetFullPath($portableDir)
@@ -146,7 +152,7 @@ if (Test-Path -LiteralPath $installerPath) {
     Remove-Item -LiteralPath $installerPath -Force
 }
 if (Test-Path -LiteralPath $innoCompiler -PathType Leaf) {
-    & $innoCompiler /Qp $installerScript
+    & $innoCompiler /Qp "/DMyAppVersion=$appVersion" $installerScript
     if ($LASTEXITCODE -ne 0) {
         throw 'Installer compilation failed.'
     }

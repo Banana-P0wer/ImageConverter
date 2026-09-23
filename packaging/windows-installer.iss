@@ -1,5 +1,8 @@
 #define MyAppName "Image Converter"
-#define MyAppVersion "0.1.0"
+; MyAppVersion comes from CMakeLists.txt via package-windows.ps1.
+#ifndef MyAppVersion
+  #error Build the installer with package-windows.ps1
+#endif
 #define MyAppExeName "ImageConverter.exe"
 
 [Setup]
