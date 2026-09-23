@@ -2,7 +2,6 @@
 
 #include <QMainWindow>
 
-class QButtonGroup;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -23,7 +22,6 @@ private:
     bool folderMode_ = true;
     QString selectedPath_;
 
-    QButtonGroup *modeGroup_ = nullptr;
     QPushButton *folderModeButton_ = nullptr;
     QPushButton *imageModeButton_ = nullptr;
     QLabel *pathCaption_ = nullptr;

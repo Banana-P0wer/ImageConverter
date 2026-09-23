@@ -45,10 +45,9 @@ void MainWindow::buildUi()
         button->setCheckable(true);
         button->setMinimumWidth(110);
     }
-    modeGroup_ = new QButtonGroup(this);
-    modeGroup_->setExclusive(true);
-    modeGroup_->addButton(folderModeButton_);
-    modeGroup_->addButton(imageModeButton_);
+    auto *modeGroup = new QButtonGroup(this);
+    modeGroup->addButton(folderModeButton_);
+    modeGroup->addButton(imageModeButton_);
 
     pathCaption_ = new QLabel;
     pathEdit_ = new QLineEdit;
