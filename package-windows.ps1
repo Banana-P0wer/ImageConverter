@@ -6,14 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$documentsDir = Split-Path -Parent $projectDir
-$supportRoot = Join-Path $documentsDir 'Image program\tools'
-$qtRoot = if ($env:IMAGE_CONVERTER_QT_ROOT) {
-    $env:IMAGE_CONVERTER_QT_ROOT
-} else {
-    Join-Path $supportRoot 'msys64\ucrt64'
-}
-$toolBin = Join-Path $qtRoot 'bin'
+. (Join-Path $projectDir 'windows-toolchain.ps1')
 $pluginRoot = Join-Path $qtRoot 'share\qt5\plugins'
 $buildScript = Join-Path $projectDir 'build-windows.ps1'
 $dependencyReader = Join-Path $toolBin 'objdump.exe'
@@ -23,7 +16,7 @@ $portableDir = Join-Path $distRoot 'ImageConverter'
 $portableExe = Join-Path $portableDir 'ImageConverter.exe'
 $archivePath = Join-Path $distRoot 'ImageConverter-Windows10-1607-x64.zip'
 $installerScript = Join-Path $projectDir 'packaging\windows-installer.iss'
-$innoCompiler = Join-Path $supportRoot 'inno\ISCC.exe'
+$innoCompiler = Join-Path $toolsRoot 'inno\ISCC.exe'
 $installerPath = Join-Path $distRoot 'ImageConverter-Setup-Windows10-1607-x64.exe'
 $versionMatch = Select-String -LiteralPath (Join-Path $projectDir 'CMakeLists.txt') `
     -Pattern 'project\(ImageConverter VERSION ([0-9.]+)'

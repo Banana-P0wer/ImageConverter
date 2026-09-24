@@ -21,4 +21,5 @@
 администратора.
 
 - `build-windows.ps1` — сборка и автоматические тесты;
-- `package-windows.ps1` — переносимый ZIP и единый установщик.
+- `package-windows.ps1` — переносимый ZIP и единый установщик;
+- `windows-toolchain.ps1` — общий путь к MSYS2/Qt и Inno Setup для обоих скриптов.

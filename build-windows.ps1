@@ -6,13 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$documentsDir = Split-Path -Parent $projectDir
-$qtRoot = if ($env:IMAGE_CONVERTER_QT_ROOT) {
-    $env:IMAGE_CONVERTER_QT_ROOT
-} else {
-    Join-Path $documentsDir 'Image program\tools\msys64\ucrt64'
-}
-$toolBin = Join-Path $qtRoot 'bin'
+. (Join-Path $projectDir 'windows-toolchain.ps1')
 $buildDir = Join-Path $projectDir 'build'
 $cmake = Join-Path $toolBin 'cmake.exe'
 $ctest = Join-Path $toolBin 'ctest.exe'
