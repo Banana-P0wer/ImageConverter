@@ -16,7 +16,6 @@ $portableDir = Join-Path $distRoot 'ImageConverter'
 $portableExe = Join-Path $portableDir 'ImageConverter.exe'
 $archivePath = Join-Path $distRoot 'ImageConverter-Windows10-1607-x64.zip'
 $installerScript = Join-Path $projectDir 'packaging\windows-installer.iss'
-$innoCompiler = Join-Path $toolsRoot 'inno\ISCC.exe'
 $installerPath = Join-Path $distRoot 'ImageConverter-Setup-Windows10-1607-x64.exe'
 $versionMatch = Select-String -LiteralPath (Join-Path $projectDir 'CMakeLists.txt') `
     -Pattern 'project\(ImageConverter VERSION ([0-9.]+)'
@@ -144,7 +143,7 @@ Compress-Archive -LiteralPath $portableDir -DestinationPath $archivePath -Compre
 if (Test-Path -LiteralPath $installerPath) {
     Remove-Item -LiteralPath $installerPath -Force
 }
-if (Test-Path -LiteralPath $innoCompiler -PathType Leaf) {
+if ($innoCompiler) {
     & $innoCompiler /Qp "/DMyAppVersion=$appVersion" $installerScript
     if ($LASTEXITCODE -ne 0) {
         throw 'Installer compilation failed.'
@@ -158,7 +157,7 @@ if (Test-Path -LiteralPath $innoCompiler -PathType Leaf) {
     }
 }
 else {
-    Write-Warning "Inno Setup compiler not found; installer was skipped: $innoCompiler"
+    Write-Warning 'Inno Setup 6 not found; installer was skipped. Set IMAGE_CONVERTER_ISCC to ISCC.exe.'
 }
 
 Write-Host ''
