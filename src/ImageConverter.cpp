@@ -7,7 +7,6 @@
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
-#include <QPainter>
 #include <QSaveFile>
 #include <QSet>
 
@@ -45,6 +44,20 @@ QString convertedFrom(const QString &jpegPath)
     QImageReader reader(jpegPath);
     reader.setDecideFormatFromContent(true);
     return reader.text(convertedFromKey);
+}
+
+// Composites premultiplied pixels over white in place and relabels the buffer as opaque RGB32.
+void flattenOntoWhite(QImage &image)
+{
+    for (int y = 0; y < image.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const QRgb pixel = line[x];
+            const int background = 255 - qAlpha(pixel);
+            line[x] = qRgb(qRed(pixel) + background, qGreen(pixel) + background, qBlue(pixel) + background);
+        }
+    }
+    image.reinterpretAsFormat(QImage::Format_RGB32);
 }
 
 // Returns an empty string when an earlier run already converted this source.
@@ -181,7 +194,7 @@ ConversionResult ImageConverter::convert(
     }
 
     const bool animated = reader.imageCount() > 1;
-    const QImage source = reader.read();
+    QImage source = reader.read();
     if (source.isNull()) {
         return {{}, readErrorText(reader.error())};
     }
@@ -192,21 +205,20 @@ ConversionResult ImageConverter::convert(
         return cancelledResult;
     }
 
-    QImage flattened(source.size(), QImage::Format_RGB32);
-    if (flattened.isNull()) {
-        return {{}, QStringLiteral("Недостаточно памяти для создания JPEG")};
+    // Work in the decoded buffer itself: a second full-size copy doubles peak memory.
+    if (source.hasAlphaChannel()) {
+        source.convertTo(QImage::Format_ARGB32_Premultiplied);
+        if (source.isNull()) {
+            return {{}, QStringLiteral("Недостаточно памяти для создания JPEG")};
+        }
+        flattenOntoWhite(source);
+    } else if (source.format() != QImage::Format_RGB32
+               && source.format() != QImage::Format_Grayscale8) {
+        source.convertTo(QImage::Format_RGB32);
+        if (source.isNull()) {
+            return {{}, QStringLiteral("Недостаточно памяти для создания JPEG")};
+        }
     }
-    flattened.fill(Qt::white);
-    flattened.setDotsPerMeterX(source.dotsPerMeterX());
-    flattened.setDotsPerMeterY(source.dotsPerMeterY());
-    if (source.colorSpace().isValid()) {
-        flattened.setColorSpace(source.colorSpace());
-    }
-
-    QPainter painter(&flattened);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    painter.drawImage(0, 0, source);
-    painter.end();
 
     QSaveFile output(outputPath);
     if (!output.open(QIODevice::WriteOnly)) {
@@ -217,7 +229,7 @@ ConversionResult ImageConverter::convert(
     writer.setQuality(95);
     writer.setOptimizedWrite(true);
     writer.setText(convertedFromKey, QFileInfo(sourcePath).fileName());
-    if (!writer.write(flattened)) {
+    if (!writer.write(source)) {
         output.cancelWriting();
         return {{}, QStringLiteral("Не удалось записать JPEG")};
     }
