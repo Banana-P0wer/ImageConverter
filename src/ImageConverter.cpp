@@ -13,6 +13,7 @@
 namespace {
 
 constexpr qint64 maximumInputPixels = 250'000'000;
+constexpr qint64 maximumOptimizedPixels = 16'000'000;
 
 bool isJpegFormat(QByteArray format)
 {
@@ -227,7 +228,8 @@ ConversionResult ImageConverter::convert(
 
     QImageWriter writer(&output, "jpg");
     writer.setQuality(95);
-    writer.setOptimizedWrite(true);
+    // Optimized coding keeps a second full copy of the image inside libjpeg; skip it for huge images.
+    writer.setOptimizedWrite(static_cast<qint64>(source.width()) * source.height() <= maximumOptimizedPixels);
     writer.setText(convertedFromKey, QFileInfo(sourcePath).fileName());
     if (!writer.write(source)) {
         output.cancelWriting();
