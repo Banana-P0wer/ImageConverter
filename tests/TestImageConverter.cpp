@@ -59,7 +59,7 @@ void TestImageConverter::detectsContentInsteadOfTrustingExtension()
     source.fill(Qt::blue);
     const QString fakeJpeg = temporary.filePath(QStringLiteral("fake.jpg"));
     QVERIFY(source.save(fakeJpeg, "PNG"));
-    QVERIFY(!ImageConverter::isActualJpeg(fakeJpeg));
+    QCOMPARE(QImageReader::imageFormat(fakeJpeg), QByteArray("png"));
 
     const ConversionPlan plan = ImageConverter::plan({fakeJpeg});
     QCOMPARE(plan.items.size(), 1);
@@ -80,7 +80,7 @@ void TestImageConverter::skipsExistingRealJpeg()
     source.fill(Qt::green);
     const QString jpegPath = temporary.filePath(QStringLiteral("ready.jpg"));
     QVERIFY(source.save(jpegPath, "JPG"));
-    QVERIFY(ImageConverter::isActualJpeg(jpegPath));
+    QCOMPARE(QImageReader::imageFormat(jpegPath), QByteArray("jpeg"));
 
     const ConversionPlan plan = ImageConverter::plan({jpegPath});
     QCOMPARE(plan.items.size(), 0);

@@ -29,7 +29,6 @@ struct ConversionResult {
 class ImageConverter {
 public:
     [[nodiscard]] static bool isSupportedImage(const QString &filePath);
-    [[nodiscard]] static bool isActualJpeg(const QString &filePath);
     [[nodiscard]] static QStringList discoverImages(const QString &inputPath);
     [[nodiscard]] static ConversionPlan plan(const QStringList &sourcePaths);
     [[nodiscard]] static ConversionResult convert(

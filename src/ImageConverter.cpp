@@ -100,13 +100,6 @@ bool ImageConverter::isSupportedImage(const QString &filePath)
     return extensions.contains(QFileInfo(filePath).suffix().toLower());
 }
 
-bool ImageConverter::isActualJpeg(const QString &filePath)
-{
-    QImageReader reader(filePath);
-    reader.setDecideFormatFromContent(true);
-    return isJpegFormat(reader.format());
-}
-
 QStringList ImageConverter::discoverImages(const QString &inputPath)
 {
     const QFileInfo input(inputPath);
@@ -155,12 +148,16 @@ ConversionPlan ImageConverter::plan(const QStringList &sourcePaths)
             continue;
         }
 
-        if (isJpegFormat(sourceInfo.suffix().toLatin1()) && isActualJpeg(sourcePath)) {
-            // Output of an earlier run is not one of the user's pictures.
-            if (convertedFrom(sourcePath).isEmpty()) {
-                ++result.alreadyJpegCount;
+        if (isJpegFormat(sourceInfo.suffix().toLatin1())) {
+            QImageReader reader(sourcePath);
+            reader.setDecideFormatFromContent(true);
+            if (isJpegFormat(reader.format())) {
+                // Output of an earlier run is not one of the user's pictures.
+                if (reader.text(convertedFromKey).isEmpty()) {
+                    ++result.alreadyJpegCount;
+                }
+                continue;
             }
-            continue;
         }
 
         const QString outputPath = outputPathFor(sourceInfo.absoluteFilePath(), reserved);
