@@ -19,7 +19,6 @@ struct ConversionPlan {
 };
 
 struct ConversionResult {
-    QString outputPath;
     QString error;
     QString warning;
 

@@ -41,9 +41,9 @@ void TestImageConverter::convertsPngToRealJpegWithoutResizing()
         plan.items[0].outputPath);
     QVERIFY2(result.ok(), qPrintable(result.error));
     QVERIFY(QFileInfo::exists(sourcePath));
-    QCOMPARE(QImageReader::imageFormat(result.outputPath).toLower(), QByteArray("jpeg"));
+    QCOMPARE(QImageReader::imageFormat(plan.items[0].outputPath).toLower(), QByteArray("jpeg"));
 
-    const QImage converted(result.outputPath);
+    const QImage converted(plan.items[0].outputPath);
     QCOMPARE(converted.size(), source.size());
     QVERIFY(converted.pixelColor(0, 0).red() > 245);
     QVERIFY(converted.pixelColor(0, 0).green() > 245);
@@ -68,7 +68,7 @@ void TestImageConverter::detectsContentInsteadOfTrustingExtension()
         plan.items[0].sourcePath,
         plan.items[0].outputPath);
     QVERIFY2(result.ok(), qPrintable(result.error));
-    QCOMPARE(QImageReader::imageFormat(result.outputPath).toLower(), QByteArray("jpeg"));
+    QCOMPARE(QImageReader::imageFormat(plan.items[0].outputPath).toLower(), QByteArray("jpeg"));
 }
 
 void TestImageConverter::skipsExistingRealJpeg()

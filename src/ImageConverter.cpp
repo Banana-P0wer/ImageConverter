@@ -178,7 +178,7 @@ ConversionResult ImageConverter::convert(
     const auto isCancelled = [cancelRequested] {
         return cancelRequested && cancelRequested->load();
     };
-    const ConversionResult cancelledResult {{}, QStringLiteral("Отменено")};
+    const ConversionResult cancelledResult {QStringLiteral("Отменено")};
 
     QImageReader reader(sourcePath);
     reader.setDecideFormatFromContent(true);
@@ -188,16 +188,16 @@ ConversionResult ImageConverter::convert(
     if (encodedSize.isValid()
         && static_cast<qint64>(encodedSize.width()) * encodedSize.height()
             > maximumInputPixels) {
-        return {{}, QStringLiteral("Изображение слишком большое для безопасной обработки")};
+        return {QStringLiteral("Изображение слишком большое для безопасной обработки")};
     }
 
     const bool animated = reader.imageCount() > 1;
     QImage source = reader.read();
     if (source.isNull()) {
-        return {{}, readErrorText(reader.error())};
+        return {readErrorText(reader.error())};
     }
     if (static_cast<qint64>(source.width()) * source.height() > maximumInputPixels) {
-        return {{}, QStringLiteral("Изображение слишком большое для безопасной обработки")};
+        return {QStringLiteral("Изображение слишком большое для безопасной обработки")};
     }
     if (isCancelled()) {
         return cancelledResult;
@@ -207,20 +207,20 @@ ConversionResult ImageConverter::convert(
     if (source.hasAlphaChannel()) {
         source.convertTo(QImage::Format_ARGB32_Premultiplied);
         if (source.isNull()) {
-            return {{}, QStringLiteral("Недостаточно памяти для создания JPEG")};
+            return {QStringLiteral("Недостаточно памяти для создания JPEG")};
         }
         flattenOntoWhite(source);
     } else if (source.format() != QImage::Format_RGB32
                && source.format() != QImage::Format_Grayscale8) {
         source.convertTo(QImage::Format_RGB32);
         if (source.isNull()) {
-            return {{}, QStringLiteral("Недостаточно памяти для создания JPEG")};
+            return {QStringLiteral("Недостаточно памяти для создания JPEG")};
         }
     }
 
     QSaveFile output(outputPath);
     if (!output.open(QIODevice::WriteOnly)) {
-        return {{}, output.errorString()};
+        return {output.errorString()};
     }
 
     QImageWriter writer(&output, "jpg");
@@ -230,18 +230,14 @@ ConversionResult ImageConverter::convert(
     writer.setText(convertedFromKey, QFileInfo(sourcePath).fileName());
     if (!writer.write(source)) {
         output.cancelWriting();
-        return {{}, QStringLiteral("Не удалось записать JPEG")};
+        return {QStringLiteral("Не удалось записать JPEG")};
     }
     if (isCancelled()) {
         output.cancelWriting();
         return cancelledResult;
     }
     if (!output.commit()) {
-        return {{}, output.errorString()};
+        return {output.errorString()};
     }
-    return {
-        QFileInfo(outputPath).absoluteFilePath(),
-        {},
-        animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString()
-    };
+    return {{}, animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString()};
 }
