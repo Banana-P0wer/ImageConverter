@@ -196,9 +196,6 @@ ConversionResult ImageConverter::convert(
     if (source.isNull()) {
         return {readErrorText(reader.error())};
     }
-    if (static_cast<qint64>(source.width()) * source.height() > maximumInputPixels) {
-        return {QStringLiteral("Изображение слишком большое для безопасной обработки")};
-    }
     if (isCancelled()) {
         return cancelledResult;
     }
@@ -206,16 +203,13 @@ ConversionResult ImageConverter::convert(
     // Work in the decoded buffer itself: a second full-size copy doubles peak memory.
     if (source.hasAlphaChannel()) {
         source.convertTo(QImage::Format_ARGB32_Premultiplied);
-        if (source.isNull()) {
-            return {QStringLiteral("Недостаточно памяти для создания JPEG")};
-        }
         flattenOntoWhite(source);
     } else if (source.format() != QImage::Format_RGB32
                && source.format() != QImage::Format_Grayscale8) {
         source.convertTo(QImage::Format_RGB32);
-        if (source.isNull()) {
-            return {QStringLiteral("Недостаточно памяти для создания JPEG")};
-        }
+    }
+    if (source.isNull()) {
+        return {QStringLiteral("Недостаточно памяти для создания JPEG")};
     }
 
     QSaveFile output(outputPath);
