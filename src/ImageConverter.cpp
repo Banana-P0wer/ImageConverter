@@ -24,6 +24,11 @@ bool isJpegFormat(QByteArray format)
 // Marker written into every JPEG this program creates, so later runs recognise their own output.
 const QString convertedFromKey = QStringLiteral("ConvertedFrom");
 
+bool isCancelled(const std::atomic_bool *cancelRequested)
+{
+    return cancelRequested && cancelRequested->load();
+}
+
 // Qt ships its own messages in English only; the toolchain has no Qt translations.
 QString readErrorText(QImageReader::ImageReaderError error)
 {
@@ -100,7 +105,9 @@ bool ImageConverter::isSupportedImage(const QString &filePath)
     return extensions.contains(QFileInfo(filePath).suffix().toLower());
 }
 
-QStringList ImageConverter::discoverImages(const QString &inputPath)
+QStringList ImageConverter::discoverImages(
+    const QString &inputPath,
+    const std::atomic_bool *cancelRequested)
 {
     const QFileInfo input(inputPath);
     if (input.isFile()) {
@@ -117,7 +124,7 @@ QStringList ImageConverter::discoverImages(const QString &inputPath)
         input.absoluteFilePath(),
         QDir::Files | QDir::Readable | QDir::NoSymLinks | QDir::NoDotAndDotDot,
         QDirIterator::Subdirectories);
-    while (iterator.hasNext()) {
+    while (iterator.hasNext() && !isCancelled(cancelRequested)) {
         const QString path = iterator.next();
         if (isSupportedImage(path)) {
             result.append(QFileInfo(path).absoluteFilePath());
@@ -127,7 +134,9 @@ QStringList ImageConverter::discoverImages(const QString &inputPath)
     return result;
 }
 
-ConversionPlan ImageConverter::plan(const QStringList &sourcePaths)
+ConversionPlan ImageConverter::plan(
+    const QStringList &sourcePaths,
+    const std::atomic_bool *cancelRequested)
 {
     ConversionPlan result;
     QSet<QString> reserved;
@@ -136,6 +145,9 @@ ConversionPlan ImageConverter::plan(const QStringList &sourcePaths)
     }
 
     for (const QString &sourcePath : sourcePaths) {
+        if (isCancelled(cancelRequested)) {
+            break;
+        }
         const QFileInfo sourceInfo(sourcePath);
         if (!sourceInfo.isFile() || !sourceInfo.isReadable()) {
             result.errors.append(
@@ -175,9 +187,6 @@ ConversionResult ImageConverter::convert(
     const QString &outputPath,
     const std::atomic_bool *cancelRequested)
 {
-    const auto isCancelled = [cancelRequested] {
-        return cancelRequested && cancelRequested->load();
-    };
     const ConversionResult cancelledResult {QStringLiteral("Отменено")};
 
     QImageReader reader(sourcePath);
@@ -196,7 +205,7 @@ ConversionResult ImageConverter::convert(
     if (source.isNull()) {
         return {readErrorText(reader.error())};
     }
-    if (isCancelled()) {
+    if (isCancelled(cancelRequested)) {
         return cancelledResult;
     }
 
@@ -226,7 +235,7 @@ ConversionResult ImageConverter::convert(
         output.cancelWriting();
         return {QStringLiteral("Не удалось записать JPEG")};
     }
-    if (isCancelled()) {
+    if (isCancelled(cancelRequested)) {
         output.cancelWriting();
         return cancelledResult;
     }

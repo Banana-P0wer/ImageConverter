@@ -19,6 +19,22 @@
 #include <chrono>
 #include <future>
 
+namespace {
+
+// Runs work on a worker thread, keeping the window responsive and Cancel live until it finishes.
+template <typename Work>
+auto runInBackground(QProgressDialog &progress, std::atomic_bool &cancelRequested, Work work)
+{
+    auto pending = std::async(std::launch::async, std::move(work));
+    while (pending.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready) {
+        QApplication::processEvents();
+        cancelRequested = progress.wasCanceled();
+    }
+    return pending.get();
+}
+
+} // namespace
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
@@ -136,8 +152,31 @@ void MainWindow::chooseInput()
 
 void MainWindow::processImages()
 {
-    const QStringList sourceFiles = ImageConverter::discoverImages(selectedPath_);
-    if (sourceFiles.isEmpty()) {
+    std::atomic_bool cancelRequested {false};
+    QProgressDialog progress(
+        QStringLiteral("Поиск изображений…"),
+        QStringLiteral("Отмена"),
+        0,
+        0,
+        this);
+    progress.setWindowTitle(QStringLiteral("Обработка"));
+    progress.setWindowModality(Qt::WindowModal);
+    // Shown at once so the window is blocked before a repeated click can start a second run.
+    progress.show();
+
+    const QString selectedPath = selectedPath_;
+    int foundCount = 0;
+    const ConversionPlan plan = runInBackground(progress, cancelRequested, [&] {
+        const QStringList sourceFiles = ImageConverter::discoverImages(selectedPath, &cancelRequested);
+        foundCount = sourceFiles.size();
+        return ImageConverter::plan(sourceFiles, &cancelRequested);
+    });
+    if (cancelRequested) {
+        statusLabel_->setText(QStringLiteral("Обработка отменена"));
+        return;
+    }
+    if (foundCount == 0) {
+        progress.hide();
         QMessageBox::information(
             this,
             QStringLiteral("Нет изображений"),
@@ -145,22 +184,11 @@ void MainWindow::processImages()
         return;
     }
 
-    const ConversionPlan plan = ImageConverter::plan(sourceFiles);
     int converted = 0;
     QStringList errors = plan.errors;
     QStringList warnings;
     bool cancelled = false;
-    std::atomic_bool cancelRequested {false};
-
-    QProgressDialog progress(
-        QStringLiteral("Конвертация изображений…"),
-        QStringLiteral("Отмена"),
-        0,
-        plan.items.size(),
-        this);
-    progress.setWindowTitle(QStringLiteral("Обработка"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(0);
+    progress.setRange(0, plan.items.size());
 
     for (int index = 0; index < plan.items.size(); ++index) {
         if (progress.wasCanceled()) {
@@ -172,15 +200,9 @@ void MainWindow::processImages()
             QStringLiteral("Конвертация: %1").arg(QFileInfo(item.sourcePath).fileName()));
         progress.setValue(index);
 
-        // Convert on a worker thread so the window stays responsive and Cancel works mid-file.
-        auto pending = std::async(std::launch::async, [&item, &cancelRequested] {
+        const ConversionResult result = runInBackground(progress, cancelRequested, [&item, &cancelRequested] {
             return ImageConverter::convert(item.sourcePath, item.outputPath, &cancelRequested);
         });
-        while (pending.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready) {
-            QApplication::processEvents();
-            cancelRequested = progress.wasCanceled();
-        }
-        const ConversionResult result = pending.get();
         if (result.ok()) {
             ++converted;
             if (!result.warning.isEmpty()) {
@@ -196,7 +218,7 @@ void MainWindow::processImages()
             break;
         }
     }
-    progress.setValue(plan.items.size());
+    progress.hide();
 
     QString summary = QStringLiteral(
         "Создано JPEG: %1\nУже были настоящими JPG: %2\n"

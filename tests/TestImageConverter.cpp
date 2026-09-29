@@ -19,6 +19,7 @@ private slots:
     void avoidsOverwritingExistingJpeg();
     void skipsSourcesConvertedOnEarlierRun();
     void cancelledConversionLeavesNoOutput();
+    void cancelledScanStopsEarly();
     void warnsWhenAnimationIsFlattened();
     void reportsReadErrorsInRussian();
 };
@@ -221,6 +222,22 @@ void TestImageConverter::reportsReadErrorsInRussian()
     const ConversionResult result = ImageConverter::convert(
         brokenPath, temporary.filePath(QStringLiteral("broken.jpg")));
     QCOMPARE(result.error, QStringLiteral("Файл повреждён или не является изображением"));
+}
+
+void TestImageConverter::cancelledScanStopsEarly()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage source(4, 4, QImage::Format_RGB32);
+    source.fill(Qt::gray);
+    const QString pngPath = temporary.filePath(QStringLiteral("scan.png"));
+    QVERIFY(source.save(pngPath, "PNG"));
+
+    const std::atomic_bool cancelRequested {true};
+    QVERIFY(ImageConverter::discoverImages(temporary.path(), &cancelRequested).isEmpty());
+    QVERIFY(ImageConverter::plan({pngPath}, &cancelRequested).items.isEmpty());
+    QCOMPARE(ImageConverter::plan({pngPath}).items.size(), 1);
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)
