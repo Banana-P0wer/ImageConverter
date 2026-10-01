@@ -19,7 +19,6 @@ private:
     void chooseInput();
     void processImages();
 
-    bool folderMode_ = true;
     QString selectedPath_;
 
     QPushButton *folderModeButton_ = nullptr;

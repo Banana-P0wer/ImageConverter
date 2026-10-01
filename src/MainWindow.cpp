@@ -113,14 +113,13 @@ void MainWindow::connectUi()
 
 void MainWindow::setFolderMode(bool folderMode)
 {
-    folderMode_ = folderMode;
-    pathCaption_->setText(folderMode_
+    pathCaption_->setText(folderMode
         ? QStringLiteral("Путь к папке")
         : QStringLiteral("Путь к картинке"));
     selectedPath_.clear();
     pathEdit_->clear();
     processButton_->setEnabled(false);
-    statusLabel_->setText(folderMode_
+    statusLabel_->setText(folderMode
         ? QStringLiteral("Будут обработаны изображения в выбранной папке и её подпапках")
         : QStringLiteral("PNG, JPG, JPEG и WebP будут преобразованы в настоящий JPEG"));
 }
@@ -128,7 +127,7 @@ void MainWindow::setFolderMode(bool folderMode)
 void MainWindow::chooseInput()
 {
     QString selected;
-    if (folderMode_) {
+    if (folderModeButton_->isChecked()) {
         selected = QFileDialog::getExistingDirectory(
             this,
             QStringLiteral("Выберите папку с изображениями"));
