@@ -1,6 +1,5 @@
 #include "ImageConverter.h"
 
-#include <QColorSpace>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
