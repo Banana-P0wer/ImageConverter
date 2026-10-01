@@ -125,9 +125,10 @@ QStringList ImageConverter::discoverImages(
         QDir::Files | QDir::Readable | QDir::NoSymLinks | QDir::NoDotAndDotDot,
         QDirIterator::Subdirectories);
     while (iterator.hasNext() && !isCancelled(cancelRequested)) {
+        // The iterator root is absolute, so the paths it yields already are.
         const QString path = iterator.next();
         if (isSupportedImage(path)) {
-            result.append(QFileInfo(path).absoluteFilePath());
+            result.append(path);
         }
     }
     result.sort(Qt::CaseInsensitive);
