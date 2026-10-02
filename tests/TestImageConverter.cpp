@@ -20,6 +20,7 @@ private slots:
     void skipsSourcesConvertedOnEarlierRun();
     void cancelledConversionLeavesNoOutput();
     void cancelledScanStopsEarly();
+    void convertsGrayscaleAndPaletteImages();
     void warnsWhenAnimationIsFlattened();
     void reportsReadErrorsInRussian();
 };
@@ -238,6 +239,31 @@ void TestImageConverter::cancelledScanStopsEarly()
     QVERIFY(ImageConverter::discoverImages(temporary.path(), &cancelRequested).isEmpty());
     QVERIFY(ImageConverter::plan({pngPath}, &cancelRequested).items.isEmpty());
     QCOMPARE(ImageConverter::plan({pngPath}).items.size(), 1);
+}
+
+void TestImageConverter::convertsGrayscaleAndPaletteImages()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    QImage gray(6, 6, QImage::Format_Grayscale8);
+    gray.fill(128);
+    const QImage palette = QImage(6, 6, QImage::Format_RGB32).convertToFormat(QImage::Format_Indexed8);
+    const QString grayPath = temporary.filePath(QStringLiteral("gray.png"));
+    const QString palettePath = temporary.filePath(QStringLiteral("palette.png"));
+    QVERIFY(gray.save(grayPath, "PNG"));
+    QVERIFY(palette.save(palettePath, "PNG"));
+
+    const ConversionPlan plan = ImageConverter::plan({grayPath, palettePath});
+    QCOMPARE(plan.items.size(), 2);
+    for (const ConversionPlanItem &item : plan.items) {
+        const ConversionResult result = ImageConverter::convert(item.sourcePath, item.outputPath);
+        QVERIFY2(result.ok(), qPrintable(result.error));
+        const QImage converted(item.outputPath);
+        QCOMPARE(converted.size(), QSize(6, 6));
+    }
+    QVERIFY(QImage(plan.items[0].outputPath).isGrayscale());
+    QVERIFY(qAbs(qGray(QImage(plan.items[0].outputPath).pixel(3, 3)) - 128) <= 2);
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)
