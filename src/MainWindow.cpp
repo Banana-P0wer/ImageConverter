@@ -5,14 +5,18 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <atomic>
@@ -33,6 +37,17 @@ auto runInBackground(QProgressDialog &progress, std::atomic_bool &cancelRequeste
     return pending.get();
 }
 
+// First local file or folder in a drag, or an empty string when there is none.
+QString draggedPath(const QMimeData *mimeData)
+{
+    for (const QUrl &url : mimeData->urls()) {
+        if (url.isLocalFile()) {
+            return url.toLocalFile();
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
@@ -46,6 +61,7 @@ MainWindow::MainWindow(QWidget *parent)
 void MainWindow::buildUi()
 {
     setWindowTitle(QStringLiteral("Конвертер изображений в JPG"));
+    setAcceptDrops(true);
     setMinimumSize(820, 220);
     resize(980, 260);
 
@@ -68,7 +84,8 @@ void MainWindow::buildUi()
     pathCaption_ = new QLabel;
     pathEdit_ = new QLineEdit;
     pathEdit_->setReadOnly(true);
-    pathEdit_->setPlaceholderText(QStringLiteral("Ничего не выбрано"));
+    pathEdit_->setPlaceholderText(
+        QStringLiteral("Ничего не выбрано — можно перетащить папку или картинку в окно"));
     browseButton_ = new QPushButton(QStringLiteral("Обзор…"));
 
     topRow->addWidget(folderModeButton_);
@@ -142,7 +159,41 @@ void MainWindow::chooseInput()
         return;
     }
 
-    selectedPath_ = QFileInfo(selected).absoluteFilePath();
+    setSelectedPath(QFileInfo(selected).absoluteFilePath());
+}
+
+void MainWindow::selectInput(const QString &path)
+{
+    const QFileInfo info(path);
+    if (info.isDir()) {
+        folderModeButton_->setChecked(true);
+    } else if (info.isFile() && ImageConverter::isSupportedImage(path)) {
+        imageModeButton_->setChecked(true);
+    } else {
+        statusLabel_->setText(QStringLiteral(
+            "Не подходит: %1\nНужна папка или картинка PNG, JPG, JPEG или WebP.")
+            .arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+    setSelectedPath(info.absoluteFilePath());
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (!draggedPath(event->mimeData()).isEmpty()) {
+        event->acceptProposedAction();
+    }
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    selectInput(draggedPath(event->mimeData()));
+    event->acceptProposedAction();
+}
+
+void MainWindow::setSelectedPath(const QString &path)
+{
+    selectedPath_ = path;
     pathEdit_->setText(QDir::toNativeSeparators(selectedPath_));
     processButton_->setEnabled(true);
     statusLabel_->setText(QStringLiteral(
