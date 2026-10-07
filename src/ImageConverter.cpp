@@ -239,6 +239,9 @@ ConversionResult ImageConverter::convert(
         output.cancelWriting();
         return cancelledResult;
     }
+    // Keep the source's date so sorting photos by date still works; the rename on commit preserves it.
+    output.flush();
+    output.setFileTime(QFileInfo(sourcePath).lastModified(), QFileDevice::FileModificationTime);
     if (!output.commit()) {
         return {output.errorString()};
     }

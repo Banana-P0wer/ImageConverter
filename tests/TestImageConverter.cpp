@@ -21,6 +21,7 @@ private slots:
     void cancelledConversionLeavesNoOutput();
     void cancelledScanStopsEarly();
     void convertsGrayscaleAndPaletteImages();
+    void keepsSourceModificationTime();
     void warnsWhenAnimationIsFlattened();
     void reportsReadErrorsInRussian();
 };
@@ -264,6 +265,26 @@ void TestImageConverter::convertsGrayscaleAndPaletteImages()
     }
     QVERIFY(QImage(plan.items[0].outputPath).isGrayscale());
     QVERIFY(qAbs(qGray(QImage(plan.items[0].outputPath).pixel(3, 3)) - 128) <= 2);
+}
+
+void TestImageConverter::keepsSourceModificationTime()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    const QString sourcePath = temporary.filePath(QStringLiteral("old.png"));
+    QVERIFY(QImage(4, 4, QImage::Format_RGB32).save(sourcePath, "PNG"));
+    const QDateTime sourceTime(QDate(2019, 6, 1), QTime(12, 30, 0));
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::ReadWrite));
+    QVERIFY(source.setFileTime(sourceTime, QFileDevice::FileModificationTime));
+    source.close();
+
+    const ConversionPlan plan = ImageConverter::plan({sourcePath});
+    QCOMPARE(plan.items.size(), 1);
+    const ConversionResult result = ImageConverter::convert(sourcePath, plan.items[0].outputPath);
+    QVERIFY2(result.ok(), qPrintable(result.error));
+    QCOMPARE(QFileInfo(plan.items[0].outputPath).lastModified(), sourceTime);
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)
