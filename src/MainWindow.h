@@ -43,3 +43,7 @@ private:
     QLabel *statusLabel_ = nullptr;
     QPushButton *processButton_ = nullptr;
 };
+
+// "Осталось …" for the progress dialog, estimated from the bytes converted so far;
+// empty while there is too little data for a useful estimate.
+QString remainingTimeText(qint64 elapsedMs, qint64 doneBytes, qint64 totalBytes);

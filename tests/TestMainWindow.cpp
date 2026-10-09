@@ -33,6 +33,7 @@ private slots:
     void selectInputPicksModeFromPath();
     void droppingFolderSelectsIt();
     void selectsSeveralImages();
+    void estimatesRemainingTime();
 };
 
 void TestMainWindow::startsInFolderModeWithProcessingDisabled()
@@ -161,6 +162,16 @@ void TestMainWindow::selectsSeveralImages()
     window.selectInputs({paths.first(), temporary.path()});
     QVERIFY(buttonWithText(window, QStringLiteral("ПАПКА"))->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(temporary.path()));
+}
+
+void TestMainWindow::estimatesRemainingTime()
+{
+    QVERIFY(remainingTimeText(500, 10, 100).isEmpty());
+    QVERIFY(remainingTimeText(5000, 0, 100).isEmpty());
+    QVERIFY(remainingTimeText(5000, 100, 100).isEmpty());
+    QCOMPARE(remainingTimeText(10'000, 50, 100), QStringLiteral("Осталось меньше минуты"));
+    QCOMPARE(remainingTimeText(60'000, 25, 100), QStringLiteral("Осталось примерно 3 мин"));
+    QCOMPARE(remainingTimeText(600'000, 10, 100), QStringLiteral("Осталось примерно 1 ч 30 мин"));
 }
 
 QTEST_MAIN(TestMainWindow)

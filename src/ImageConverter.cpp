@@ -197,7 +197,7 @@ ConversionPlan ImageConverter::plan(
             ++result.alreadyConvertedCount;
             continue;
         }
-        result.items.append({sourceInfo.absoluteFilePath(), outputPath});
+        result.items.append({sourceInfo.absoluteFilePath(), outputPath, sourceInfo.size()});
     }
     return result;
 }

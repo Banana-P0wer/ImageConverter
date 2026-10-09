@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -52,6 +53,22 @@ QStringList draggedPaths(const QMimeData *mimeData)
 }
 
 } // namespace
+
+QString remainingTimeText(qint64 elapsedMs, qint64 doneBytes, qint64 totalBytes)
+{
+    if (elapsedMs < 1500 || doneBytes <= 0 || totalBytes <= doneBytes) {
+        return {};
+    }
+    const qint64 seconds = elapsedMs * (totalBytes - doneBytes) / doneBytes / 1000;
+    if (seconds < 60) {
+        return QStringLiteral("Осталось меньше минуты");
+    }
+    const qint64 minutes = (seconds + 59) / 60;
+    if (minutes < 60) {
+        return QStringLiteral("Осталось примерно %1 мин").arg(minutes);
+    }
+    return QStringLiteral("Осталось примерно %1 ч %2 мин").arg(minutes / 60).arg(minutes % 60);
+}
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -277,6 +294,13 @@ void MainWindow::processImages()
     QStringList warnings;
     bool cancelled = false;
     progress.setRange(0, plan.items.size());
+    qint64 totalBytes = 0;
+    for (const ConversionPlanItem &item : plan.items) {
+        totalBytes += item.sourceSize;
+    }
+    qint64 doneBytes = 0;
+    QElapsedTimer elapsed;
+    elapsed.start();
 
     for (int index = 0; index < plan.items.size(); ++index) {
         if (progress.wasCanceled()) {
@@ -284,13 +308,18 @@ void MainWindow::processImages()
             break;
         }
         const ConversionPlanItem &item = plan.items[index];
-        progress.setLabelText(
-            QStringLiteral("Конвертация: %1").arg(QFileInfo(item.sourcePath).fileName()));
+        const QString remaining = remainingTimeText(elapsed.elapsed(), doneBytes, totalBytes);
+        progress.setLabelText(QStringLiteral("Конвертация %1 из %2: %3%4")
+            .arg(index + 1)
+            .arg(plan.items.size())
+            .arg(QFileInfo(item.sourcePath).fileName(),
+                 remaining.isEmpty() ? QString() : QLatin1Char('\n') + remaining));
         progress.setValue(index);
 
         const ConversionResult result = runInBackground(progress, cancelRequested, [&item, &cancelRequested] {
             return ImageConverter::convert(item.sourcePath, item.outputPath, &cancelRequested);
         });
+        doneBytes += item.sourceSize;
         if (result.ok()) {
             ++converted;
             if (!result.warning.isEmpty()) {

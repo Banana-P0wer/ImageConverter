@@ -9,6 +9,7 @@
 struct ConversionPlanItem {
     QString sourcePath;
     QString outputPath;
+    qint64 sourceSize = 0;
 };
 
 struct ConversionPlan {
