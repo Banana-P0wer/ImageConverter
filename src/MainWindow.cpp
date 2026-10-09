@@ -40,15 +40,15 @@ auto runInBackground(QProgressDialog &progress, std::atomic_bool &cancelRequeste
     return pending.get();
 }
 
-// First local file or folder in a drag, or an empty string when there is none.
-QString draggedPath(const QMimeData *mimeData)
+QStringList draggedPaths(const QMimeData *mimeData)
 {
+    QStringList paths;
     for (const QUrl &url : mimeData->urls()) {
         if (url.isLocalFile()) {
-            return url.toLocalFile();
+            paths.append(url.toLocalFile());
         }
     }
-    return {};
+    return paths;
 }
 
 } // namespace
@@ -140,8 +140,9 @@ void MainWindow::setFolderMode(bool folderMode)
     pathCaption_->setText(folderMode
         ? QStringLiteral("Путь к папке")
         : QStringLiteral("Путь к картинке"));
-    selectedPath_.clear();
+    selectedPaths_.clear();
     pathEdit_->clear();
+    pathEdit_->setToolTip({});
     processButton_->setEnabled(false);
     statusLabel_->setText(folderMode
         ? QStringLiteral("Будут обработаны изображения в выбранной папке и её подпапках")
@@ -150,58 +151,82 @@ void MainWindow::setFolderMode(bool folderMode)
 
 void MainWindow::chooseInput()
 {
-    QString selected;
+    QStringList selected;
     if (folderModeButton_->isChecked()) {
-        selected = QFileDialog::getExistingDirectory(
+        const QString folder = QFileDialog::getExistingDirectory(
             this,
             QStringLiteral("Выберите папку с изображениями"));
+        if (!folder.isEmpty()) {
+            selected.append(folder);
+        }
     } else {
-        selected = QFileDialog::getOpenFileName(
+        selected = QFileDialog::getOpenFileNames(
             this,
-            QStringLiteral("Выберите изображение"),
+            QStringLiteral("Выберите изображения"),
             {},
             QStringLiteral("Изображения (*.png *.jpg *.jpeg *.webp)"));
     }
-    if (selected.isEmpty()) {
-        return;
+    if (!selected.isEmpty()) {
+        selectInputs(selected);
     }
-
-    setSelectedPath(QFileInfo(selected).absoluteFilePath());
 }
 
-void MainWindow::selectInput(const QString &path)
+void MainWindow::selectInputs(const QStringList &paths)
 {
-    const QFileInfo info(path);
-    if (info.isDir()) {
-        folderModeButton_->setChecked(true);
-    } else if (info.isFile() && ImageConverter::isSupportedImage(path)) {
-        imageModeButton_->setChecked(true);
-    } else {
+    for (const QString &path : paths) {
+        if (QFileInfo(path).isDir()) {
+            folderModeButton_->setChecked(true);
+            setSelection({QFileInfo(path).absoluteFilePath()});
+            return;
+        }
+    }
+
+    QStringList images;
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        if (info.isFile() && ImageConverter::isSupportedImage(path)) {
+            images.append(info.absoluteFilePath());
+        }
+    }
+    if (images.isEmpty()) {
         statusLabel_->setText(QStringLiteral(
-            "Не подходит: %1\nНужна папка или картинка PNG, JPG, JPEG или WebP.")
-            .arg(QDir::toNativeSeparators(path)));
+            "Не подходит: %1\nНужна папка или картинки PNG, JPG, JPEG или WebP.")
+            .arg(QDir::toNativeSeparators(paths.value(0))));
         return;
     }
-    setSelectedPath(info.absoluteFilePath());
+    imageModeButton_->setChecked(true);
+    setSelection(images);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (!draggedPath(event->mimeData()).isEmpty()) {
+    if (!draggedPaths(event->mimeData()).isEmpty()) {
         event->acceptProposedAction();
     }
 }
 
 void MainWindow::dropEvent(QDropEvent *event)
 {
-    selectInput(draggedPath(event->mimeData()));
+    selectInputs(draggedPaths(event->mimeData()));
     event->acceptProposedAction();
 }
 
-void MainWindow::setSelectedPath(const QString &path)
+void MainWindow::setSelection(const QStringList &paths)
 {
-    selectedPath_ = path;
-    pathEdit_->setText(QDir::toNativeSeparators(selectedPath_));
+    selectedPaths_ = paths;
+    QStringList nativePaths;
+    QStringList names;
+    for (const QString &path : paths) {
+        nativePaths.append(QDir::toNativeSeparators(path));
+        names.append(QFileInfo(path).fileName());
+    }
+    pathEdit_->setText(paths.size() == 1
+        ? nativePaths.first()
+        : QStringLiteral("Выбрано картинок: %1 — %2%3")
+              .arg(paths.size())
+              .arg(names.mid(0, 3).join(QStringLiteral(", ")))
+              .arg(paths.size() > 3 ? QStringLiteral(", …") : QString()));
+    pathEdit_->setToolTip(nativePaths.join(QLatin1Char('\n')));
     processButton_->setEnabled(true);
     statusLabel_->setText(QStringLiteral(
         "Размеры не изменяются. Исходники сохраняются."));
@@ -221,13 +246,16 @@ void MainWindow::processImages()
     // Shown at once so the window is blocked before a repeated click can start a second run.
     progress.show();
 
-    const QString selectedPath = selectedPath_;
+    const QStringList selectedPaths = selectedPaths_;
+    const bool folderMode = folderModeButton_->isChecked();
     const OutputLocation location = resultsFolderCheck_->isChecked()
-        ? OutputLocation {resultsFolderName, folderModeButton_->isChecked() ? selectedPath : QString()}
+        ? OutputLocation {resultsFolderName, folderMode ? selectedPaths.first() : QString()}
         : OutputLocation {};
     int foundCount = 0;
     const ConversionPlan plan = runInBackground(progress, cancelRequested, [&] {
-        const QStringList sourceFiles = ImageConverter::discoverImages(selectedPath, &cancelRequested);
+        const QStringList sourceFiles = folderMode
+            ? ImageConverter::discoverImages(selectedPaths.first(), &cancelRequested)
+            : selectedPaths;
         foundCount = sourceFiles.size();
         return ImageConverter::plan(sourceFiles, location, &cancelRequested);
     });

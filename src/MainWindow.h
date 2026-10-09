@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QStringList>
 
 class QCheckBox;
 class QDragEnterEvent;
@@ -15,8 +16,9 @@ class MainWindow final : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
 
-    // Switches to folder or image mode to match what the path points to.
-    void selectInput(const QString &path);
+    // Switches to folder or image mode to match what the paths point to:
+    // the first folder if there is one, otherwise every supported picture.
+    void selectInputs(const QStringList &paths);
 
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
@@ -27,10 +29,10 @@ private:
     void connectUi();
     void setFolderMode(bool folderMode);
     void chooseInput();
-    void setSelectedPath(const QString &path);
+    void setSelection(const QStringList &paths);
     void processImages();
 
-    QString selectedPath_;
+    QStringList selectedPaths_;
 
     QPushButton *folderModeButton_ = nullptr;
     QPushButton *imageModeButton_ = nullptr;

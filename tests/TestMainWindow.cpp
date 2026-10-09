@@ -32,6 +32,7 @@ private slots:
     void clickingActiveModeKeepsSelection();
     void selectInputPicksModeFromPath();
     void droppingFolderSelectsIt();
+    void selectsSeveralImages();
 };
 
 void TestMainWindow::startsInFolderModeWithProcessingDisabled()
@@ -104,17 +105,17 @@ void TestMainWindow::selectInputPicksModeFromPath()
     auto *pathEdit = window.findChild<QLineEdit *>();
     QVERIFY(folderButton && imageButton && processButton && pathEdit);
 
-    window.selectInput(imagePath);
+    window.selectInputs({imagePath});
     QVERIFY(imageButton->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(imagePath));
     QVERIFY(processButton->isEnabled());
 
-    window.selectInput(temporary.path());
+    window.selectInputs({temporary.path()});
     QVERIFY(folderButton->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(temporary.path()));
     QVERIFY(processButton->isEnabled());
 
-    window.selectInput(textPath);
+    window.selectInputs({textPath});
     QVERIFY(folderButton->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(temporary.path()));
 }
@@ -136,6 +137,30 @@ void TestMainWindow::droppingFolderSelectsIt()
 
     QCOMPARE(window.findChild<QLineEdit *>()->text(), QDir::toNativeSeparators(temporary.path()));
     QVERIFY(buttonWithText(window, QStringLiteral("Обработать"))->isEnabled());
+}
+
+void TestMainWindow::selectsSeveralImages()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QStringList paths;
+    for (const QString &name : {QStringLiteral("a.png"), QStringLiteral("b.webp")}) {
+        paths.append(temporary.filePath(name));
+        QVERIFY(QImage(4, 4, QImage::Format_RGB32).save(paths.last()));
+    }
+    paths.append(temporary.filePath(QStringLiteral("note.txt")));
+
+    MainWindow window;
+    window.selectInputs(paths);
+    QVERIFY(buttonWithText(window, QStringLiteral("КАРТИНКА"))->isChecked());
+    QVERIFY(buttonWithText(window, QStringLiteral("Обработать"))->isEnabled());
+    auto *pathEdit = window.findChild<QLineEdit *>();
+    QCOMPARE(pathEdit->text(), QStringLiteral("Выбрано картинок: 2 — a.png, b.webp"));
+    QCOMPARE(pathEdit->toolTip().count(QLatin1Char('\n')), 1);
+
+    window.selectInputs({paths.first(), temporary.path()});
+    QVERIFY(buttonWithText(window, QStringLiteral("ПАПКА"))->isChecked());
+    QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(temporary.path()));
 }
 
 QTEST_MAIN(TestMainWindow)
