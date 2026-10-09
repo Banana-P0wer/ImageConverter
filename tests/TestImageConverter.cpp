@@ -22,6 +22,7 @@ private slots:
     void cancelledScanStopsEarly();
     void convertsGrayscaleAndPaletteImages();
     void keepsSourceModificationTime();
+    void writesIntoResultsFolder();
     void warnsWhenAnimationIsFlattened();
     void reportsReadErrorsInRussian();
 };
@@ -238,7 +239,7 @@ void TestImageConverter::cancelledScanStopsEarly()
 
     const std::atomic_bool cancelRequested {true};
     QVERIFY(ImageConverter::discoverImages(temporary.path(), &cancelRequested).isEmpty());
-    QVERIFY(ImageConverter::plan({pngPath}, &cancelRequested).items.isEmpty());
+    QVERIFY(ImageConverter::plan({pngPath}, {}, &cancelRequested).items.isEmpty());
     QCOMPARE(ImageConverter::plan({pngPath}).items.size(), 1);
 }
 
@@ -285,6 +286,41 @@ void TestImageConverter::keepsSourceModificationTime()
     const ConversionResult result = ImageConverter::convert(sourcePath, plan.items[0].outputPath);
     QVERIFY2(result.ok(), qPrintable(result.error));
     QCOMPARE(QFileInfo(plan.items[0].outputPath).lastModified(), sourceTime);
+}
+
+void TestImageConverter::writesIntoResultsFolder()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QDir root(temporary.path());
+    QVERIFY(root.mkdir(QStringLiteral("sub")));
+    QImage source(4, 4, QImage::Format_RGB32);
+    source.fill(Qt::darkGreen);
+    QVERIFY(source.save(root.filePath(QStringLiteral("a.png")), "PNG"));
+    QVERIFY(source.save(root.filePath(QStringLiteral("sub/a.png")), "PNG"));
+
+    const OutputLocation folderMode {QStringLiteral("JPG"), temporary.path()};
+    const ConversionPlan first = ImageConverter::plan(
+        ImageConverter::discoverImages(temporary.path()), folderMode);
+    QCOMPARE(first.items.size(), 2);
+    QCOMPARE(first.items[0].outputPath, root.filePath(QStringLiteral("JPG/a.jpg")));
+    QCOMPARE(first.items[1].outputPath, root.filePath(QStringLiteral("JPG/sub/a.jpg")));
+    for (const ConversionPlanItem &item : first.items) {
+        const ConversionResult result = ImageConverter::convert(item.sourcePath, item.outputPath);
+        QVERIFY2(result.ok(), qPrintable(result.error));
+    }
+
+    const ConversionPlan second = ImageConverter::plan(
+        ImageConverter::discoverImages(temporary.path()), folderMode);
+    QCOMPARE(second.items.size(), 0);
+    QCOMPARE(second.alreadyConvertedCount, 2);
+    QCOMPARE(second.alreadyJpegCount, 0);
+
+    const OutputLocation imageMode {QStringLiteral("JPG"), {}};
+    const ConversionPlan single = ImageConverter::plan({root.filePath(QStringLiteral("sub/a.png"))}, imageMode);
+    QCOMPARE(single.alreadyConvertedCount, 0);
+    QCOMPARE(single.items.size(), 1);
+    QCOMPARE(single.items[0].outputPath, root.filePath(QStringLiteral("sub/JPG/a.jpg")));
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)

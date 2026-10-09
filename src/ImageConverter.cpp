@@ -65,11 +65,26 @@ void flattenOntoWhite(QImage &image)
     image.reinterpretAsFormat(QImage::Format_RGB32);
 }
 
-// Returns an empty string when an earlier run already converted this source.
-QString outputPathFor(const QString &sourcePath, QSet<QString> &reserved)
+// Empty when the source itself lies inside the results folder: that is earlier output, not input.
+QString outputDirectoryFor(const QFileInfo &sourceInfo, const OutputLocation &location)
 {
-    const QFileInfo sourceInfo(sourcePath);
-    const QDir directory = sourceInfo.dir();
+    if (location.resultsFolderName.isEmpty()) {
+        return sourceInfo.absolutePath();
+    }
+    const QDir root(location.sourceRoot.isEmpty() ? sourceInfo.absolutePath() : location.sourceRoot);
+    const QString relative = root.relativeFilePath(sourceInfo.absolutePath());
+    const QString &results = location.resultsFolderName;
+    if (relative.compare(results, Qt::CaseInsensitive) == 0
+        || relative.startsWith(results + QLatin1Char('/'), Qt::CaseInsensitive)) {
+        return {};
+    }
+    return QDir::cleanPath(root.filePath(results + QLatin1Char('/') + relative));
+}
+
+// Returns an empty string when an earlier run already converted this source.
+QString outputPathFor(const QFileInfo &sourceInfo, const QString &outputDirectory, QSet<QString> &reserved)
+{
+    const QDir directory(outputDirectory);
     const QString baseName = sourceInfo.completeBaseName();
 
     for (int attempt = 0;; ++attempt) {
@@ -136,6 +151,7 @@ QStringList ImageConverter::discoverImages(
 
 ConversionPlan ImageConverter::plan(
     const QStringList &sourcePaths,
+    const OutputLocation &location,
     const std::atomic_bool *cancelRequested)
 {
     ConversionPlan result;
@@ -159,6 +175,10 @@ ConversionPlan ImageConverter::plan(
                 QStringLiteral("%1 — формат не поддерживается").arg(sourceInfo.fileName()));
             continue;
         }
+        const QString outputDirectory = outputDirectoryFor(sourceInfo, location);
+        if (outputDirectory.isEmpty()) {
+            continue;
+        }
 
         if (isJpegFormat(sourceInfo.suffix().toLatin1())) {
             QImageReader reader(sourcePath);
@@ -172,7 +192,7 @@ ConversionPlan ImageConverter::plan(
             }
         }
 
-        const QString outputPath = outputPathFor(sourceInfo.absoluteFilePath(), reserved);
+        const QString outputPath = outputPathFor(sourceInfo, outputDirectory, reserved);
         if (outputPath.isEmpty()) {
             ++result.alreadyConvertedCount;
             continue;
@@ -221,6 +241,7 @@ ConversionResult ImageConverter::convert(
         return {QStringLiteral("Недостаточно памяти для создания JPEG")};
     }
 
+    QDir().mkpath(QFileInfo(outputPath).absolutePath());
     QSaveFile output(outputPath);
     if (!output.open(QIODevice::WriteOnly)) {
         return {output.errorString()};

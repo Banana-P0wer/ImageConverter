@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 
+class QCheckBox;
 class QDragEnterEvent;
 class QDropEvent;
 class QLabel;
@@ -36,6 +37,7 @@ private:
     QLabel *pathCaption_ = nullptr;
     QLineEdit *pathEdit_ = nullptr;
     QPushButton *browseButton_ = nullptr;
+    QCheckBox *resultsFolderCheck_ = nullptr;
     QLabel *statusLabel_ = nullptr;
     QPushButton *processButton_ = nullptr;
 };

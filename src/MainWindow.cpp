@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -24,6 +25,8 @@
 #include <future>
 
 namespace {
+
+const QString resultsFolderName = QStringLiteral("JPG");
 
 // Runs work on a worker thread, keeping the window responsive and Cancel live until it finishes.
 template <typename Work>
@@ -95,6 +98,10 @@ void MainWindow::buildUi()
     topRow->addWidget(pathEdit_, 1);
     topRow->addWidget(browseButton_);
     root->addLayout(topRow);
+
+    resultsFolderCheck_ = new QCheckBox(
+        QStringLiteral("Складывать JPEG в подпапку «%1»").arg(resultsFolderName));
+    root->addWidget(resultsFolderCheck_);
 
     root->addStretch();
     statusLabel_ = new QLabel;
@@ -197,7 +204,7 @@ void MainWindow::setSelectedPath(const QString &path)
     pathEdit_->setText(QDir::toNativeSeparators(selectedPath_));
     processButton_->setEnabled(true);
     statusLabel_->setText(QStringLiteral(
-        "Размеры не изменяются. Исходники сохраняются, результат создаётся рядом."));
+        "Размеры не изменяются. Исходники сохраняются."));
 }
 
 void MainWindow::processImages()
@@ -215,11 +222,14 @@ void MainWindow::processImages()
     progress.show();
 
     const QString selectedPath = selectedPath_;
+    const OutputLocation location = resultsFolderCheck_->isChecked()
+        ? OutputLocation {resultsFolderName, folderModeButton_->isChecked() ? selectedPath : QString()}
+        : OutputLocation {};
     int foundCount = 0;
     const ConversionPlan plan = runInBackground(progress, cancelRequested, [&] {
         const QStringList sourceFiles = ImageConverter::discoverImages(selectedPath, &cancelRequested);
         foundCount = sourceFiles.size();
-        return ImageConverter::plan(sourceFiles, &cancelRequested);
+        return ImageConverter::plan(sourceFiles, location, &cancelRequested);
     });
     if (cancelRequested) {
         statusLabel_->setText(QStringLiteral("Обработка отменена"));
