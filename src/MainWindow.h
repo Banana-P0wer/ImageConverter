@@ -40,6 +40,7 @@ private:
     QLineEdit *pathEdit_ = nullptr;
     QPushButton *browseButton_ = nullptr;
     QCheckBox *resultsFolderCheck_ = nullptr;
+    QCheckBox *trashSourcesCheck_ = nullptr;
     QLabel *statusLabel_ = nullptr;
     QPushButton *processButton_ = nullptr;
 };

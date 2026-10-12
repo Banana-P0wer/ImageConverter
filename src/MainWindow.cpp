@@ -19,12 +19,16 @@
 #include <QMimeData>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QStorageInfo>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <atomic>
 #include <chrono>
 #include <future>
+
+#include <windows.h>
+#include <shellapi.h>
 
 namespace {
 
@@ -40,6 +44,16 @@ auto runInBackground(QProgressDialog &progress, std::atomic_bool &cancelRequeste
         cancelRequested = progress.wasCanceled();
     }
     return pending.get();
+}
+
+// QFile::moveToTrash deletes for good on drives without a Recycle Bin (network shares,
+// many USB sticks), so sources there are kept instead.
+bool hasRecycleBin(const QString &path)
+{
+    SHQUERYRBINFO info {};
+    info.cbSize = sizeof info;
+    const QString root = QDir::toNativeSeparators(QStorageInfo(path).rootPath());
+    return SUCCEEDED(SHQueryRecycleBinW(reinterpret_cast<LPCWSTR>(root.utf16()), &info));
 }
 
 QStringList draggedPaths(const QMimeData *mimeData)
@@ -117,9 +131,16 @@ void MainWindow::buildUi()
     topRow->addWidget(browseButton_);
     root->addLayout(topRow);
 
+    auto *optionsRow = new QHBoxLayout;
     resultsFolderCheck_ = new QCheckBox(
         QStringLiteral("Складывать JPEG в подпапку «%1»").arg(resultsFolderName));
-    root->addWidget(resultsFolderCheck_);
+    trashSourcesCheck_ = new QCheckBox(
+        QStringLiteral("Отправлять исходники в Корзину после конвертации"));
+    optionsRow->addWidget(resultsFolderCheck_);
+    optionsRow->addSpacing(24);
+    optionsRow->addWidget(trashSourcesCheck_);
+    optionsRow->addStretch();
+    root->addLayout(optionsRow);
 
     root->addStretch();
     statusLabel_ = new QLabel;
@@ -247,7 +268,7 @@ void MainWindow::setSelection(const QStringList &paths)
     pathEdit_->setToolTip(nativePaths.join(QLatin1Char('\n')));
     processButton_->setEnabled(true);
     statusLabel_->setText(QStringLiteral(
-        "Размеры не изменяются. Исходники сохраняются."));
+        "Размеры картинок не изменяются."));
 }
 
 void MainWindow::processImages()
@@ -293,6 +314,8 @@ void MainWindow::processImages()
     int converted = 0;
     QStringList errors = plan.errors;
     QStringList warnings;
+    const bool trashSources = trashSourcesCheck_->isChecked();
+    int trashed = 0;
     bool cancelled = false;
     progress.setRange(0, plan.items.size());
     qint64 totalBytes = 0;
@@ -327,6 +350,17 @@ void MainWindow::processImages()
                 warnings.append(QStringLiteral("%1 — %2")
                     .arg(QFileInfo(item.sourcePath).fileName(), result.warning));
             }
+            if (trashSources) {
+                if (!hasRecycleBin(item.sourcePath)) {
+                    warnings.append(QStringLiteral("%1 — исходник оставлен: на этом диске нет Корзины")
+                        .arg(QFileInfo(item.sourcePath).fileName()));
+                } else if (QFile::moveToTrash(item.sourcePath)) {
+                    ++trashed;
+                } else {
+                    errors.append(QStringLiteral("%1 — не удалось отправить в Корзину")
+                        .arg(QFileInfo(item.sourcePath).fileName()));
+                }
+            }
         } else if (!cancelRequested) {
             errors.append(QStringLiteral("%1 — %2")
                 .arg(QFileInfo(item.sourcePath).fileName(), result.error));
@@ -356,7 +390,9 @@ void MainWindow::processImages()
         summary += QStringLiteral("\n\nПредупреждения:\n");
         summary += warnings.mid(0, 10).join(QLatin1Char('\n'));
     }
-    summary += QStringLiteral("\n\nИсходные файлы не изменены.");
+    summary += trashed > 0
+        ? QStringLiteral("\n\nИсходники отправлены в Корзину: %1").arg(trashed)
+        : QStringLiteral("\n\nИсходные файлы не изменены.");
 
     statusLabel_->setText(QStringLiteral("Последняя обработка: создано %1 JPEG").arg(converted));
     QMessageBox box(

@@ -19,7 +19,7 @@ target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui)
 add_library(converter_ui
     src/MainWindow.cpp
 )
-target_link_libraries(converter_ui PUBLIC converter_core Qt5::Widgets)
+target_link_libraries(converter_ui PUBLIC converter_core Qt5::Widgets shell32)
 
 add_executable(image-converter WIN32
     src/main.cpp
