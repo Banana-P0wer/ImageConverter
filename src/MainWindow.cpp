@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -358,8 +359,18 @@ void MainWindow::processImages()
     summary += QStringLiteral("\n\nИсходные файлы не изменены.");
 
     statusLabel_->setText(QStringLiteral("Последняя обработка: создано %1 JPEG").arg(converted));
-    QMessageBox::information(
-        this,
+    QMessageBox box(
+        QMessageBox::Information,
         cancelled ? QStringLiteral("Отменено") : QStringLiteral("Готово"),
-        summary);
+        summary,
+        QMessageBox::Ok,
+        this);
+    QPushButton *openFolderButton = box.addButton(QStringLiteral("Открыть папку"), QMessageBox::ActionRole);
+    box.exec();
+    if (box.clickedButton() == openFolderButton) {
+        const QDir base(folderMode ? selectedPaths.first() : QFileInfo(selectedPaths.first()).absolutePath());
+        const bool hasResults = !location.resultsFolderName.isEmpty() && base.exists(location.resultsFolderName);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(
+            hasResults ? base.filePath(location.resultsFolderName) : base.path()));
+    }
 }
