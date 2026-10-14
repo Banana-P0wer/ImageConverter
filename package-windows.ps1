@@ -135,6 +135,24 @@ foreach ($binary in Get-ChildItem -LiteralPath $portableDir -Recurse -File |
     }
 }
 
+# Optional Authenticode signing so SmartScreen sees a known publisher. Set IMAGE_CONVERTER_SIGN_PFX
+# to a code-signing certificate (.pfx) and IMAGE_CONVERTER_SIGN_PASSWORD to its password.
+$signingCertificate = if ($env:IMAGE_CONVERTER_SIGN_PFX) {
+    New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+        $env:IMAGE_CONVERTER_SIGN_PFX, $env:IMAGE_CONVERTER_SIGN_PASSWORD)
+}
+function Add-Signature([string]$path) {
+    if (-not $signingCertificate) {
+        return
+    }
+    $signature = Set-AuthenticodeSignature -LiteralPath $path -Certificate $signingCertificate `
+        -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+    if (-not $signature.SignerCertificate) {
+        throw "Signing failed for ${path}: $($signature.StatusMessage)"
+    }
+}
+Add-Signature $portableExe
+
 if (Test-Path -LiteralPath $archivePath) {
     Remove-Item -LiteralPath $archivePath -Force
 }
@@ -155,6 +173,7 @@ if ($innoCompiler) {
         Select-String -SimpleMatch 'SetThreadDescription') {
         throw 'Windows 10 1607-incompatible import in installer.'
     }
+    Add-Signature $installerPath
 }
 else {
     Write-Warning 'Inno Setup 6 not found; installer was skipped. Set IMAGE_CONVERTER_ISCC to ISCC.exe.'
@@ -163,6 +182,9 @@ else {
 Write-Host ''
 Write-Host "Portable folder: $portableDir"
 Write-Host "Transfer archive: $archivePath"
+if (-not $signingCertificate) {
+    Write-Host 'Not signed: IMAGE_CONVERTER_SIGN_PFX is not set.'
+}
 if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
     Write-Host "Single-file installer: $installerPath"
 }
