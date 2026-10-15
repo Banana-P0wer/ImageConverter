@@ -14,15 +14,16 @@ $builtExe = Join-Path $projectDir 'build\bin\ImageConverter.exe'
 $distRoot = Join-Path $projectDir 'dist'
 $portableDir = Join-Path $distRoot 'ImageConverter'
 $portableExe = Join-Path $portableDir 'ImageConverter.exe'
-$archivePath = Join-Path $distRoot 'ImageConverter-Windows10-1607-x64.zip'
-$installerScript = Join-Path $projectDir 'packaging\windows-installer.iss'
-$installerPath = Join-Path $distRoot 'ImageConverter-Setup-Windows10-1607-x64.exe'
 $versionMatch = Select-String -LiteralPath (Join-Path $projectDir 'CMakeLists.txt') `
     -Pattern 'project\(ImageConverter VERSION ([0-9.]+)'
 if (-not $versionMatch) {
     throw 'Project version not found in CMakeLists.txt'
 }
 $appVersion = $versionMatch.Matches[0].Groups[1].Value
+$archivePath = Join-Path $distRoot "ImageConverter-$appVersion-Windows10-1607-x64.zip"
+$installerScript = Join-Path $projectDir 'packaging\windows-installer.iss'
+$installerPath = Join-Path $distRoot "ImageConverter-$appVersion-Setup-Windows10-1607-x64.exe"
+$checksumPath = Join-Path $distRoot "ImageConverter-$appVersion-SHA256.txt"
 
 $distRootFull = [System.IO.Path]::GetFullPath($distRoot)
 $portableDirFull = [System.IO.Path]::GetFullPath($portableDir)
@@ -153,14 +154,10 @@ function Add-Signature([string]$path) {
 }
 Add-Signature $portableExe
 
-if (Test-Path -LiteralPath $archivePath) {
-    Remove-Item -LiteralPath $archivePath -Force
-}
+# Release files carry the version in their names, so clear earlier ones to avoid uploading stale files.
+Get-ChildItem -LiteralPath $distRoot -File -Filter 'ImageConverter-*' | Remove-Item -Force
 Compress-Archive -LiteralPath $portableDir -DestinationPath $archivePath -CompressionLevel Optimal
 
-if (Test-Path -LiteralPath $installerPath) {
-    Remove-Item -LiteralPath $installerPath -Force
-}
 if ($innoCompiler) {
     & $innoCompiler /Qp "/DMyAppVersion=$appVersion" $installerScript
     if ($LASTEXITCODE -ne 0) {
@@ -179,6 +176,12 @@ else {
     Write-Warning 'Inno Setup 6 not found; installer was skipped. Set IMAGE_CONVERTER_ISCC to ISCC.exe.'
 }
 
+# sha256sum format, so a download can be checked with Get-FileHash or sha256sum -c.
+$checksumLines = foreach ($file in @($archivePath, $installerPath) | Where-Object { Test-Path -LiteralPath $_ }) {
+    '{0}  {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $file)
+}
+[System.IO.File]::WriteAllLines($checksumPath, [string[]]$checksumLines)
+
 Write-Host ''
 Write-Host "Portable folder: $portableDir"
 Write-Host "Transfer archive: $archivePath"
@@ -188,3 +191,4 @@ if (-not $signingCertificate) {
 if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
     Write-Host "Single-file installer: $installerPath"
 }
+Write-Host "Checksums: $checksumPath"
