@@ -30,13 +30,19 @@ try {
         throw 'CMake configuration failed.'
     }
 
-    & $cmake --build $buildDir --parallel
+    # Each Qt translation unit can need hundreds of MB of compiler memory.
+    $jobs = if ($env:CMAKE_BUILD_PARALLEL_LEVEL) {
+        $env:CMAKE_BUILD_PARALLEL_LEVEL
+    } else {
+        [Math]::Min(4, [Environment]::ProcessorCount)
+    }
+    & $cmake --build $buildDir --parallel $jobs
     if ($LASTEXITCODE -ne 0) {
         throw 'Build failed.'
     }
 
     if (-not $SkipTests) {
-        & $ctest --test-dir $buildDir --output-on-failure
+        & $ctest --test-dir $buildDir --output-on-failure --timeout 120
         if ($LASTEXITCODE -ne 0) {
             throw 'Automated tests failed.'
         }
