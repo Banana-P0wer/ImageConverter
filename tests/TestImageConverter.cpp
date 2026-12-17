@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -38,6 +39,7 @@ private slots:
     void repeatedSelectionsAndGapsDoNotDuplicateOutput();
     void longConflictNamesRemainUsableAcrossRuns();
     void ignoresOnlyRootResultsAndRejectsEscapingPaths();
+    void groupedOutputDoesNotFollowJunctions();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -611,6 +613,42 @@ void TestImageConverter::ignoresOnlyRootResultsAndRejectsEscapingPaths()
     QCOMPARE(ImageConverter::discoverImages(album).size(), 2);
     QVERIFY(ImageConverter::plan({outside}, {"JPG", album}).items.isEmpty());
     QVERIFY(ImageConverter::plan({kept}, {"../elsewhere", album}).items.isEmpty());
+    QVERIFY(ImageConverter::plan({kept}, {".. ", album}).items.isEmpty());
+    QVERIFY(ImageConverter::plan({kept}, {"JPG.", album}).items.isEmpty());
+}
+
+void TestImageConverter::groupedOutputDoesNotFollowJunctions()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkpath("album/sub"));
+    QVERIFY(root.mkpath("album/JPG"));
+    QVERIFY(root.mkdir("other"));
+    const auto source = root.filePath("album/sub/photo.png");
+    QImage photo(20, 10, QImage::Format_RGB32);
+    photo.fill(Qt::cyan);
+    QVERIFY(photo.save(source));
+    const OutputLocation location {"JPG", root.filePath("album")};
+    const auto before = ImageConverter::plan({source}, location);
+    QCOMPARE(before.items.size(), 1);
+    QProcess fixture;
+    fixture.setWorkingDirectory(directory.path());
+    fixture.start(QStringLiteral("powershell.exe"), {
+        "-NoProfile", "-NonInteractive", "-Command",
+        "New-Item -ItemType Junction -Path 'album/JPG/sub' -Target (Resolve-Path 'other').Path -ErrorAction Stop"
+    });
+    QVERIFY(fixture.waitForFinished(15000));
+    QVERIFY2(fixture.exitCode() == 0, fixture.readAllStandardError().constData());
+    QVERIFY(QFileInfo(root.filePath("album/JPG/sub")).isJunction());
+    const auto after = ImageConverter::plan({source}, location);
+    const auto &item = before.items.first();
+    const auto result = ImageConverter::convert(source, item.outputPath, nullptr, item.version);
+    QVERIFY(!result.ok());
+    QCOMPARE(after.items.size(), 0);
+    QCOMPARE(after.errorCount, 1);
+    QVERIFY(!QFileInfo::exists(root.filePath("other/photo.jpg")));
+    QVERIFY(QFileInfo::exists(source));
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)

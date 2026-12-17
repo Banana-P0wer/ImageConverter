@@ -203,6 +203,38 @@ QString outputDirectoryFor(const QFileInfo &sourceInfo, const OutputLocation &lo
     return QDir::cleanPath(root.filePath(results + QLatin1Char('/') + relative));
 }
 
+// Relative paths alone cannot tell whether JPG or one of its subdirectories
+// redirects to another disk. Walk from the common ancestor toward the output,
+// never creating or scanning below a junction or a directory symlink.
+bool usableDirectory(const QFileInfo &source, const QString &directory, bool create = false)
+{
+    const auto parent = source.absolutePath();
+    if (parent == directory) {
+        return true;
+    }
+    const auto relative = QDir(parent).relativeFilePath(directory);
+    if (QDir::isAbsolutePath(relative)) {
+        return false;
+    }
+    QString path = parent;
+    for (const auto &part : relative.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+        path = QDir::cleanPath(path + QLatin1Char('/') + part);
+        if (part == QStringLiteral("..") || part == QStringLiteral(".")) {
+            continue;
+        }
+        QFileInfo info(path);
+        if (create && !info.exists() && !info.isSymLink() && !info.isJunction()) {
+            // Another instance may be creating the same folder concurrently.
+            QDir().mkdir(path);
+            info.refresh();
+        }
+        if (info.isSymLink() || info.isJunction() || ((create || info.exists()) && !info.isDir())) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // A deleted lower-numbered output must not hide an existing _converted_3.jpg.
 // Index only conflict names once per directory, without decoding other photos.
 using ConflictIndex = QHash<QString, QMultiHash<QString, QString>>;
@@ -327,8 +359,8 @@ ConversionPlan ImageConverter::plan(
 {
     ConversionPlan result;
     if (!location.resultsFolderName.isEmpty()
-        && (location.resultsFolderName == QStringLiteral(".")
-            || location.resultsFolderName == QStringLiteral("..")
+        && (location.resultsFolderName.endsWith(QLatin1Char('.'))
+            || location.resultsFolderName.endsWith(QLatin1Char(' '))
             || location.resultsFolderName.contains(QLatin1Char('/'))
             || location.resultsFolderName.contains(QLatin1Char('\\'))
             || location.resultsFolderName.contains(QLatin1Char(':')))) {
@@ -390,6 +422,11 @@ ConversionPlan ImageConverter::plan(
             }
         }
 
+        if (!usableDirectory(sourceInfo, outputDirectory)) {
+            result.addError(QStringLiteral("%1 — путь результата занят файлом или содержит ссылку")
+                            .arg(sourceInfo.fileName()));
+            continue;
+        }
         const QString outputPath = outputPathFor(sourceInfo, outputDirectory, reserved, index, cancelRequested);
         if (isCancelled(cancelRequested)) {
             break;
@@ -479,8 +516,8 @@ ConversionResult ImageConverter::convert(
             : ConversionResult {QStringLiteral("Не удалось проверить исходный файл")};
     }
     const auto directory = QFileInfo(outputPath).absolutePath();
-    if (directory != input.absolutePath() && !QDir().mkpath(directory)) {
-        return {QStringLiteral("Не удалось создать папку для результата")};
+    if (!usableDirectory(input, directory, true)) {
+        return {QStringLiteral("Не удалось создать папку для результата. Проверьте путь и ссылки.")};
     }
     AtomicOutput output(cancelRequested);
     if (!output.begin(outputPath)) {
@@ -499,6 +536,9 @@ ConversionResult ImageConverter::convert(
     }
     if (version.valid && !version.matches(sourcePath)) {
         return {QStringLiteral("Исходник изменился во время обработки")};
+    }
+    if (!usableDirectory(input, directory)) {
+        return {QStringLiteral("Папка результата изменилась во время обработки")};
     }
     // Never replace a file that arrived between planning and saving.
     FileStamp published;
