@@ -34,6 +34,7 @@ private:
     void chooseInput();
     void setSelection(const QStringList &paths);
     void processImages();
+    void openResultFolder(const QString &base, const QString &subfolder);
 
     QStringList selectedPaths_;
 

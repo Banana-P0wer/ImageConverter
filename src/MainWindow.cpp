@@ -41,7 +41,7 @@ struct Summary {
     int warnings = 0;
     QStringList firstErrors;
     QStringList firstWarnings;
-    QString firstOutput;
+    QString firstSourceFolder;
 
     void addWarning(const QString &name, const QString &message)
     {
@@ -381,8 +381,8 @@ void MainWindow::processImages()
                     continue;
                 }
                 ++summary.converted;
-                if (summary.firstOutput.isEmpty()) {
-                    summary.firstOutput = item.outputPath;
+                if (summary.firstSourceFolder.isEmpty()) {
+                    summary.firstSourceFolder = QFileInfo(item.sourcePath).absolutePath();
                 }
                 if (!result.warning.isEmpty()) {
                     summary.addWarning(name, result.warning + (recycle
@@ -442,12 +442,30 @@ void MainWindow::processImages()
             auto *openButton = box.addButton(QStringLiteral("Открыть папку"), QMessageBox::ActionRole);
             box.exec();
             if (box.clickedButton() == openButton) {
-                const QDir base(folder ? paths.first() : QFileInfo(paths.first()).absolutePath());
-                const bool grouped = !location.resultsFolderName.isEmpty() && base.exists(location.resultsFolderName);
-                const QString target = !folder && !result.firstOutput.isEmpty()
-                    ? QFileInfo(result.firstOutput).absolutePath()
-                    : (grouped ? base.filePath(location.resultsFolderName) : base.path());
-                QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+                const auto base = folder ? paths.first() : (result.firstSourceFolder.isEmpty()
+                    ? QFileInfo(paths.first()).absolutePath() : result.firstSourceFolder);
+                openResultFolder(base, location.resultsFolderName);
             }
         });
+}
+
+void MainWindow::openResultFolder(const QString &base, const QString &subfolder)
+{
+    // Recheck after the summary closes. JPG might have been occupied by a
+    // regular file or a junction, or the user may have moved the results.
+    task_.start(QStringLiteral("Проверка папки…"),
+        [base, subfolder](const std::atomic_bool &cancel, const auto &) -> QString {
+            if (!subfolder.isEmpty()) {
+                const QFileInfo target(QDir(base), subfolder);
+                if (!target.isSymLink() && !target.isJunction() && target.isDir()) {
+                    return target.absoluteFilePath();
+                }
+            }
+            return !cancel.load() && QFileInfo(base).isDir() ? base : QString();
+        },
+        [this](const QString &target, bool cancelled) {
+            if (!cancelled && (target.isEmpty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(target)))) {
+                statusLabel_->setText(QStringLiteral("Не удалось открыть папку с изображениями"));
+            }
+        }, 150);
 }

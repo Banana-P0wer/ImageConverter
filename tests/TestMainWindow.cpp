@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 
+#include <QCheckBox>
+#include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QImage>
@@ -25,6 +27,16 @@ QPushButton *buttonWithText(const MainWindow &window, const QString &text)
 
 } // namespace
 
+class FolderCapture final : public QObject {
+    Q_OBJECT
+public:
+    FolderCapture() { QDesktopServices::setUrlHandler("file", this, "record"); }
+    ~FolderCapture() override { QDesktopServices::unsetUrlHandler("file"); }
+    QString path;
+public slots:
+    void record(const QUrl &url) { path = url.toLocalFile(); }
+};
+
 class TestMainWindow final : public QObject {
     Q_OBJECT
 
@@ -38,6 +50,7 @@ private slots:
     void selectsSeveralImages();
     void estimatesRemainingTime();
     void convertBatchKeepsWindowResponsive();
+    void openFolderNeverOpensAFileNamedJpg();
     void cancelAndCloseStopFurtherWork();
     void largeSelectionsAreDeduplicatedAndBounded();
 };
@@ -246,6 +259,55 @@ void TestMainWindow::convertBatchKeepsWindowResponsive()
     QVERIFY2(summary.contains(QStringLiteral("Создано JPEG: 80")), qPrintable(summary));
     QCOMPARE(QDir(directory.path()).entryList({"*.jpg"}, QDir::Files).size(), 80);
     QCOMPARE(QDir(directory.path()).entryList({"*.png"}, QDir::Files).size(), 80);
+}
+
+void TestMainWindow::openFolderNeverOpensAFileNamedJpg()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(90, 60, QImage::Format_RGB32);
+    photo.fill(Qt::green);
+    QVERIFY(photo.save(directory.filePath("photo.png")));
+    QFile occupied(directory.filePath("JPG"));
+    QVERIFY(occupied.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+    occupied.close();
+    MainWindow window;
+    window.show();
+    window.selectInputs({directory.path()});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
+    auto *start = buttonWithText(window, QStringLiteral("Обработать"));
+    QVERIFY(start && start->isEnabled());
+    bool grouped = false;
+    for (auto *option : window.findChildren<QCheckBox *>()) {
+        if (option->text().contains("JPG")) {
+            option->setChecked(true);
+            grouped = true;
+        }
+    }
+    QVERIFY(grouped);
+    FolderCapture capture;
+    QTimer answer;
+    connect(&answer, &QTimer::timeout, &window, [&] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            for (auto *button : box->buttons()) {
+                if (button->text() == QStringLiteral("Открыть папку")) {
+                    button->click();
+                    return;
+                }
+            }
+            box->reject();
+        }
+    });
+    answer.start(5);
+    start->click();
+    QTRY_VERIFY(!capture.path.isEmpty());
+    QCOMPARE(capture.path, directory.path());
+    QVERIFY(occupied.remove());
+    capture.path.clear();
+    start->click();
+    QTRY_VERIFY(!capture.path.isEmpty());
+    QCOMPARE(capture.path, directory.filePath("JPG"));
+    QVERIFY(QFileInfo(directory.filePath("JPG/photo.jpg")).isFile());
 }
 
 void TestMainWindow::cancelAndCloseStopFurtherWork()
