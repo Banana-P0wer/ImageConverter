@@ -17,6 +17,7 @@ private slots:
     void skipsExistingRealJpeg();
     void discoversSupportedImagesRecursively();
     void avoidsOverwritingExistingJpeg();
+    void neverReplacesFilesCreatedAfterPlanning();
     void skipsSourcesConvertedOnEarlierRun();
     void cancelledConversionLeavesNoOutput();
     void cancelledScanStopsEarly();
@@ -135,6 +136,27 @@ void TestImageConverter::avoidsOverwritingExistingJpeg()
     QCOMPARE(plan.alreadyJpegCount, 1);
     QCOMPARE(plan.items.size(), 1);
     QVERIFY(plan.items[0].outputPath.endsWith(QStringLiteral("item_converted.jpg")));
+}
+
+void TestImageConverter::neverReplacesFilesCreatedAfterPlanning()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("source.png"));
+    QImage source(12, 8, QImage::Format_RGB32);
+    source.fill(Qt::cyan);
+    QVERIFY(source.save(path));
+    const auto plan = ImageConverter::plan({path});
+    QCOMPARE(plan.items.size(), 1);
+    QFile other(plan.items.first().outputPath);
+    QVERIFY(other.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+    other.write("not our file");
+    other.close();
+    QVERIFY(!ImageConverter::convert(path, other.fileName()).ok());
+    QVERIFY(other.open(QIODevice::ReadOnly));
+    QCOMPARE(other.readAll(), QByteArray("not our file"));
+    QVERIFY(!ImageConverter::convert(path, path).ok());
+    QCOMPARE(QImageReader::imageFormat(path), QByteArray("png"));
 }
 
 void TestImageConverter::skipsSourcesConvertedOnEarlierRun()

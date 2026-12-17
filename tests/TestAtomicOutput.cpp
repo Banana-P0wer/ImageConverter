@@ -1,0 +1,129 @@
+#include "AtomicOutput.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QtTest>
+
+class TestAtomicOutput final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void cancellationPreservesOldFile();
+    void cannotReplaceUnexpectedFile();
+    void publishesOnlyCompleteFile();
+    void processDeathDiscardsPartialFile();
+    void childWriter();
+};
+
+namespace {
+
+QByteArray contents(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return file.readAll();
+}
+
+bool createFile(const QString &path, const QByteArray &data)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::NewOnly) && file.write(data) == data.size();
+}
+
+QStringList files(const QTemporaryDir &folder)
+{
+    return QDir(folder.path()).entryList(QDir::Files | QDir::Hidden | QDir::System);
+}
+
+} // namespace
+
+void TestAtomicOutput::cancellationPreservesOldFile()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString target = folder.filePath(QStringLiteral("тест.jpg"));
+    QVERIFY(createFile(target, "previous"));
+    {
+        std::atomic_bool cancel {false};
+        AtomicOutput file(&cancel);
+        QVERIFY2(file.begin(target), qPrintable(file.errorString()));
+        QCOMPARE(file.write("partial"), 7);
+        cancel = true;
+        QCOMPARE(file.write("more"), -1);
+        QVERIFY(!file.commit());
+    }
+    QCOMPARE(contents(target), QByteArray("previous"));
+    QCOMPARE(files(folder).size(), 1);
+}
+
+void TestAtomicOutput::cannotReplaceUnexpectedFile()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString target = folder.filePath(QStringLiteral("photo.jpg"));
+    {
+        AtomicOutput file;
+        QVERIFY(file.begin(target));
+        QCOMPARE(file.write("new"), 3);
+        QVERIFY(createFile(target, "someone else"));
+        QVERIFY(!file.commit());
+    }
+    QCOMPARE(contents(target), QByteArray("someone else"));
+    QCOMPARE(files(folder).size(), 1);
+}
+
+void TestAtomicOutput::publishesOnlyCompleteFile()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString target = folder.filePath(QStringLiteral("тест с пробелами.jpg"));
+    AtomicOutput file;
+    QVERIFY(file.begin(target));
+    QCOMPARE(file.write("complete"), 8);
+    QVERIFY(!QFileInfo::exists(target));
+    QVERIFY2(file.commit(), qPrintable(file.errorString()));
+    QCOMPARE(contents(target), QByteArray("complete"));
+    QCOMPARE(files(folder).size(), 1);
+}
+
+void TestAtomicOutput::processDeathDiscardsPartialFile()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString target = folder.filePath(QStringLiteral("old.jpg"));
+    QVERIFY(createFile(target, "previous"));
+    QProcess child;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("TEST_ATOMIC_OUTPUT_PATH"), target);
+    child.setProcessEnvironment(environment);
+    child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("childWriter")});
+    QVERIFY(child.waitForStarted());
+    const QString ready = folder.filePath(QStringLiteral("ready"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(ready), 5000);
+    child.kill();
+    QVERIFY(child.waitForFinished());
+    QTRY_COMPARE(files(folder).size(), 2);
+    QCOMPARE(contents(target), QByteArray("previous"));
+    QCOMPARE(contents(ready), QByteArray("ready"));
+}
+
+void TestAtomicOutput::childWriter()
+{
+    const QString target = qEnvironmentVariable("TEST_ATOMIC_OUTPUT_PATH");
+    if (target.isEmpty()) {
+        return;
+    }
+    AtomicOutput file;
+    QVERIFY(file.begin(target));
+    constexpr int size = 2 * 1024 * 1024;
+    QCOMPARE(file.write(QByteArray(size, 'x')), size);
+    QVERIFY(createFile(QFileInfo(target).dir().filePath(QStringLiteral("ready")), "ready"));
+    QTest::qSleep(15000);
+}
+
+QTEST_GUILESS_MAIN(TestAtomicOutput)
+#include "TestAtomicOutput.moc"

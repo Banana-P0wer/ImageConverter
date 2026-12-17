@@ -11,6 +11,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 find_package(Qt5 5.15 REQUIRED COMPONENTS Core Gui Widgets Test)
 
 add_library(converter_core
+    src/AtomicOutput.cpp
     src/ImageConverter.cpp
 )
 target_include_directories(converter_core PUBLIC src)
@@ -28,6 +29,10 @@ target_link_libraries(image-converter PRIVATE converter_ui)
 set_target_properties(image-converter PROPERTIES OUTPUT_NAME "ImageConverter")
 
 enable_testing()
+
+add_executable(test_atomic_output tests/TestAtomicOutput.cpp)
+target_link_libraries(test_atomic_output PRIVATE converter_core Qt5::Test)
+add_test(NAME atomic_output COMMAND test_atomic_output)
 
 add_executable(test_image_converter tests/TestImageConverter.cpp)
 target_link_libraries(test_image_converter PRIVATE converter_core Qt5::Test)

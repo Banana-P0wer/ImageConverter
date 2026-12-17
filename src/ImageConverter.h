@@ -30,7 +30,7 @@ struct OutputLocation {
 
 struct ConversionResult {
     QString error;
-    QString warning;
+    QString warning {};
 
     [[nodiscard]] bool ok() const { return error.isEmpty(); }
 };

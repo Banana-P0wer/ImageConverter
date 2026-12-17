@@ -1,4 +1,5 @@
 #include "ImageConverter.h"
+#include "AtomicOutput.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -6,7 +7,6 @@
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
-#include <QSaveFile>
 #include <QSet>
 
 namespace {
@@ -208,6 +208,9 @@ ConversionResult ImageConverter::convert(
     const std::atomic_bool *cancelRequested)
 {
     const ConversionResult cancelledResult {QStringLiteral("Отменено")};
+    if (isCancelled(cancelRequested)) {
+        return cancelledResult;
+    }
 
     QImageReader reader(sourcePath);
     reader.setDecideFormatFromContent(true);
@@ -241,9 +244,14 @@ ConversionResult ImageConverter::convert(
         return {QStringLiteral("Недостаточно памяти для создания JPEG")};
     }
 
-    QDir().mkpath(QFileInfo(outputPath).absolutePath());
-    QSaveFile output(outputPath);
-    if (!output.open(QIODevice::WriteOnly)) {
+    if (isCancelled(cancelRequested)) {
+        return cancelledResult;
+    }
+    if (!QDir().mkpath(QFileInfo(outputPath).absolutePath())) {
+        return {QStringLiteral("Не удалось создать папку для результата")};
+    }
+    AtomicOutput output(cancelRequested);
+    if (!output.begin(outputPath)) {
         return {output.errorString()};
     }
 
@@ -253,17 +261,11 @@ ConversionResult ImageConverter::convert(
     writer.setOptimizedWrite(static_cast<qint64>(source.width()) * source.height() <= maximumOptimizedPixels);
     writer.setText(convertedFromKey, QFileInfo(sourcePath).fileName());
     if (!writer.write(source)) {
-        output.cancelWriting();
-        return {QStringLiteral("Не удалось записать JPEG")};
+        return isCancelled(cancelRequested) ? cancelledResult
+            : ConversionResult {QStringLiteral("Не удалось записать JPEG. %1").arg(output.errorString())};
     }
-    if (isCancelled(cancelRequested)) {
-        output.cancelWriting();
-        return cancelledResult;
-    }
-    // Keep the source's date so sorting photos by date still works; the rename on commit preserves it.
-    output.flush();
-    output.setFileTime(QFileInfo(sourcePath).lastModified(), QFileDevice::FileModificationTime);
-    if (!output.commit()) {
+    // Never replace a file that arrived between planning and saving.
+    if (!output.commit(QFileInfo(sourcePath).lastModified())) {
         return {output.errorString()};
     }
     return {{}, animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString()};
