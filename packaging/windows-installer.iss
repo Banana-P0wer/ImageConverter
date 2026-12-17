@@ -3,6 +3,9 @@
 #ifndef MyAppVersion
   #error Build the installer with package-windows.ps1
 #endif
+#ifndef MySourceDir
+  #define MySourceDir "..\dist\ImageConverter"
+#endif
 #define MyAppExeName "ImageConverter.exe"
 
 [Setup]
@@ -34,7 +37,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\ImageConverter\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
