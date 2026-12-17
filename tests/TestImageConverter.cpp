@@ -33,6 +33,7 @@ private slots:
     void keepsSourceModificationTime();
     void writesIntoResultsFolder();
     void warnsWhenAnimationIsFlattened();
+    void unusualInputMustNotBeRecycled();
     void animatedPngNeverLooksLikeAStill();
     void reportsReadErrorsInRussian();
     void rejectsImpossibleJpegBeforeDecoding();
@@ -281,6 +282,20 @@ void TestImageConverter::animatedPngNeverLooksLikeAStill()
     QVERIFY(result.warning.contains(QStringLiteral("анимация")));
 }
 
+void TestImageConverter::unusualInputMustNotBeRecycled()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(20, 10, QImage::Format_RGB32);
+    photo.fill(Qt::cyan);
+    const auto source = directory.filePath("renamed.png");
+    QVERIFY(photo.save(source, "BMP"));
+    const auto result = ImageConverter::convert(source, directory.filePath("renamed.jpg"));
+    QVERIFY2(result.ok(), qPrintable(result.error));
+    QVERIFY(!result.warning.isEmpty());
+    QVERIFY(QFileInfo::exists(source));
+}
+
 void TestImageConverter::warnsWhenAnimationIsFlattened()
 {
     QTemporaryDir temporary;
@@ -300,6 +315,16 @@ void TestImageConverter::warnsWhenAnimationIsFlattened()
         animatedPath, temporary.filePath(QStringLiteral("anim.jpg")));
     QVERIFY2(animated.ok(), qPrintable(animated.error));
     QVERIFY(!animated.warning.isEmpty());
+
+    // Even one decodable frame can be stored in an animation container.
+    // Do not infer the original is disposable from the frame count alone.
+    auto oneFrame = animatedWebp.left(animatedWebp.lastIndexOf("ANMF"));
+    oneFrame[4] = char(oneFrame.size() - 8);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(oneFrame), qint64(oneFrame.size()));
+    file.close();
+    const auto one = ImageConverter::convert(animatedPath, temporary.filePath("one.jpg"));
+    QVERIFY(!one.ok() || !one.warning.isEmpty());
 
     QImage still(4, 4, QImage::Format_RGB32);
     still.fill(Qt::red);

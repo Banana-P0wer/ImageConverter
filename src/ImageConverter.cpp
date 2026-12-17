@@ -521,7 +521,12 @@ ConversionResult ImageConverter::convert(
         return {QStringLiteral("Для JPEG допустимо не более 65 500 пикселей по стороне")};
     }
 
-    const bool animated = file.animatedPng()
+    // The animation feature bit is meaningful even when the plugin only
+    // exposes one readable frame. Keep the original in that case too.
+    const bool webpHeader = header.startsWith("RIFF") && header.mid(8, 4) == "WEBP";
+    const bool animatedWebp = webpHeader && header.size() > 20
+        && header.mid(12, 4) == "VP8X" && (header.at(20) & 0x02);
+    const bool animated = file.animatedPng() || animatedWebp
         || (webp.size.isEmpty() && reader.supportsAnimation() && reader.imageCount() > 1);
     if (file.isJpeg()) {
         // A JPEG with a misleading extension can reach the converter. Never
@@ -604,5 +609,13 @@ ConversionResult ImageConverter::convert(
     if (!output.commit(input.lastModified(), &published)) {
         return {output.errorString()};
     }
-    return {{}, animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString(), published};
+    QString warning;
+    if (animated) {
+        warning = QStringLiteral("анимация, сохранён только первый кадр");
+    } else if (!file.isPng() && !file.isJpeg() && !webpHeader) {
+        // Qt can also decode e.g. a BMP named .png. Preserve that input
+        // even when automatic recycling was requested for the usual formats.
+        warning = QStringLiteral("внутренний формат файла отличается от PNG, JPEG и WebP");
+    }
+    return {{}, warning, published};
 }
