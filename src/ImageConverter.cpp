@@ -161,20 +161,38 @@ bool isPreviousOutput(const QString &path, const QFileInfo &source, QString &dig
     if (size.isEmpty() || qint64(size.width()) * size.height() > maximumInputPixels) {
         return false;
     }
-    const QString previous = reader.text(digestKey);
-    if (!previous.isEmpty()) {
-        if (digest.isEmpty()) {
-            QFile input(source.absoluteFilePath());
-            if (input.open(QIODevice::ReadOnly)) {
-                digest = HashedInput(input, cancel).finish();
-            }
-        }
-        return previous == digest && completeJpeg(file, size, cancel);
-    }
     // Older versions saved only a filename. Do not ignore a newer source.
-    return reader.text(convertedFromKey).compare(source.fileName(), Qt::CaseInsensitive) == 0
-        && source.lastModified() <= QFileInfo(file).lastModified()
-        && completeJpeg(file, size, cancel);
+    const QString previous = reader.text(digestKey);
+    if (previous.isEmpty()
+        && (reader.text(convertedFromKey).compare(source.fileName(), Qt::CaseInsensitive) != 0
+            || source.lastModified() > QFileInfo(file).lastModified())) {
+        return false;
+    }
+    if (!previous.isEmpty() && !digest.isEmpty() && previous != digest) {
+        return false;
+    }
+    QFile input(source.absoluteFilePath());
+    if (isCancelled(cancel) || !input.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    // Image editors can preserve our tags when reducing an image to a
+    // thumbnail. Only a native-size JPEG can stand in for a conversion.
+    auto expected = WebpImage::probe(input.peek(62)).size;
+    if (expected.isEmpty()) {
+        QImageReader original(&input);
+        original.setDecideFormatFromContent(true);
+        expected = original.size();
+        if (original.transformation() & QImageIOHandler::TransformationRotate90) {
+            expected.transpose();
+        }
+    }
+    if (expected != size || isCancelled(cancel)) {
+        return false;
+    }
+    if (!previous.isEmpty() && digest.isEmpty()) {
+        digest = HashedInput(input, cancel).finish();
+    }
+    return (previous.isEmpty() || previous == digest) && completeJpeg(file, size, cancel);
 }
 
 // Composites premultiplied pixels over white in place and relabels the buffer as opaque RGB32.

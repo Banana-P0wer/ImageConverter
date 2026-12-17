@@ -41,6 +41,7 @@ private slots:
     void recyclingRequiresUnchangedSourceAndOutput();
     void changedSourceAndDamagedResultAreNotSkipped();
     void previousOutputWithPrematureEndMarkerIsNotTrusted();
+    void resizedResultWithOriginalTagsDoesNotHideSource();
     void mislabeledJpegCannotPublishRecoveredPixels();
     void sourceMarkerMatchesIndependentDigest();
     void largePngPreservesPixelsAndFingerprint();
@@ -721,6 +722,37 @@ void TestImageConverter::previousOutputWithPrematureEndMarkerIsNotTrusted()
     QCOMPARE(plan.alreadyConvertedCount, 0);
     QCOMPARE(plan.items.size(), 1);
     QVERIFY(plan.items.first().outputPath.endsWith("photo_converted.jpg"));
+}
+
+void TestImageConverter::resizedResultWithOriginalTagsDoesNotHideSource()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(102, 71, QImage::Format_RGB32);
+    photo.fill(Qt::green);
+    const auto path = directory.filePath("photo.png");
+    const auto output = directory.filePath("photo.jpg");
+    QVERIFY(photo.save(path));
+    QVERIFY(ImageConverter::convert(path, output).ok());
+    QCOMPARE(ImageConverter::plan({path}).alreadyConvertedCount, 1);
+    const auto hash = QImageReader(output).text("ConvertedSHA256");
+    QCOMPARE(hash.size(), 64);
+    for (const bool legacy : {false, true}) {
+        {
+            QImageWriter editor(output, "jpg");
+            editor.setText("ConvertedFrom", "photo.png");
+            if (!legacy) {
+                editor.setText("ConvertedSHA256", hash);
+            }
+            QVERIFY(editor.write(photo.scaled(51, 35)));
+        }
+        QCOMPARE(QImageReader(output).text("ConvertedFrom"), QString("photo.png"));
+        const auto plan = ImageConverter::plan({path});
+        QCOMPARE(plan.alreadyConvertedCount, 0);
+        QCOMPARE(plan.items.size(), 1);
+        QVERIFY(plan.items.first().outputPath.endsWith("photo_converted.jpg"));
+    }
+    QCOMPARE(QImageReader(output).size(), QSize(51, 35));
 }
 
 void TestImageConverter::mislabeledJpegCannotPublishRecoveredPixels()
