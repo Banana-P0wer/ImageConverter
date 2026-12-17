@@ -4,6 +4,7 @@
 #include <QDropEvent>
 #include <QImage>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -34,6 +35,8 @@ private slots:
     void droppingFolderSelectsIt();
     void selectsSeveralImages();
     void estimatesRemainingTime();
+    void convertBatchKeepsWindowResponsive();
+    void cancelAndCloseStopFurtherWork();
 };
 
 void TestMainWindow::startsInFolderModeWithProcessingDisabled()
@@ -172,6 +175,69 @@ void TestMainWindow::estimatesRemainingTime()
     QCOMPARE(remainingTimeText(10'000, 50, 100), QStringLiteral("Осталось меньше минуты"));
     QCOMPARE(remainingTimeText(60'000, 25, 100), QStringLiteral("Осталось примерно 3 мин"));
     QCOMPARE(remainingTimeText(600'000, 10, 100), QStringLiteral("Осталось примерно 1 ч 30 мин"));
+    QCOMPARE(remainingTimeText(60'000'000, 1'000'000'000'000LL, 2'000'000'000'000LL),
+             QStringLiteral("Осталось примерно 16 ч 40 мин"));
+}
+
+void TestMainWindow::convertBatchKeepsWindowResponsive()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(150, 100, QImage::Format_RGB32);
+    photo.fill(Qt::green);
+    for (int i = 0; i < 80; ++i) {
+        QVERIFY(photo.save(directory.filePath(QString::number(i) + QStringLiteral(".png"))));
+    }
+    MainWindow window;
+    window.show();
+    window.selectInputs({directory.path()});
+    auto *start = buttonWithText(window, QStringLiteral("Обработать"));
+    QVERIFY(start);
+    int ticks = 0;
+    QString summary;
+    QTimer heartbeat;
+    connect(&heartbeat, &QTimer::timeout, &window, [&] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            summary = box->text();
+            box->accept();
+        } else if (!start->isEnabled()) {
+            ++ticks;
+        }
+    });
+    heartbeat.start(2);
+    start->click();
+    QVERIFY(!start->isEnabled());
+    start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!summary.isEmpty(), 15000);
+    QVERIFY(ticks > 0);
+    QVERIFY(start->isEnabled());
+    QVERIFY2(summary.contains(QStringLiteral("Создано JPEG: 80")), qPrintable(summary));
+    QCOMPARE(QDir(directory.path()).entryList({"*.jpg"}, QDir::Files).size(), 80);
+    QCOMPARE(QDir(directory.path()).entryList({"*.png"}, QDir::Files).size(), 80);
+}
+
+void TestMainWindow::cancelAndCloseStopFurtherWork()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(1800, 1300, QImage::Format_RGB32);
+    photo.fill(Qt::cyan);
+    QVERIFY(photo.save(directory.filePath("original.png")));
+    MainWindow window;
+    window.show();
+    window.selectInputs({directory.path()});
+    auto *start = buttonWithText(window, QStringLiteral("Обработать"));
+    QVERIFY(start);
+    start->click();
+    auto *cancel = window.findChild<QPushButton *>("cancelTask");
+    QVERIFY(cancel && cancel->isEnabled());
+    cancel->click();
+    QTRY_VERIFY(start->isEnabled());
+    start->click();
+    window.close();
+    QTRY_VERIFY(!window.isVisible());
+    QCOMPARE(QDir(directory.path()).entryList(QDir::Files | QDir::Hidden),
+             QStringList {QStringLiteral("original.png")});
 }
 
 QTEST_MAIN(TestMainWindow)

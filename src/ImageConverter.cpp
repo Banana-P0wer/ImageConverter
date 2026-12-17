@@ -142,12 +142,15 @@ QStringList ImageConverter::discoverImages(
         input.absoluteFilePath(),
         QDir::Files | QDir::Readable | QDir::NoSymLinks | QDir::NoDotAndDotDot,
         QDirIterator::Subdirectories);
-    while (iterator.hasNext() && !isCancelled(cancelRequested)) {
+    while (!isCancelled(cancelRequested) && iterator.hasNext()) {
         // The iterator root is absolute, so the paths it yields already are.
         const QString path = iterator.next();
         if (isSupportedImage(path)) {
             result.append(path);
         }
+    }
+    if (isCancelled(cancelRequested)) {
+        return {};
     }
     result.sort(Qt::CaseInsensitive);
     return result;
@@ -161,6 +164,9 @@ ConversionPlan ImageConverter::plan(
     ConversionPlan result;
     QSet<QString> reserved;
     for (const QString &sourcePath : sourcePaths) {
+        if (isCancelled(cancelRequested)) {
+            return {};
+        }
         reserved.insert(QFileInfo(sourcePath).absoluteFilePath().toCaseFolded());
     }
 
@@ -170,12 +176,12 @@ ConversionPlan ImageConverter::plan(
         }
         const QFileInfo sourceInfo(sourcePath);
         if (!sourceInfo.isFile() || !sourceInfo.isReadable()) {
-            result.errors.append(
+            result.addError(
                 QStringLiteral("%1 — файл недоступен").arg(sourceInfo.fileName()));
             continue;
         }
         if (!isSupportedImage(sourcePath)) {
-            result.errors.append(
+            result.addError(
                 QStringLiteral("%1 — формат не поддерживается").arg(sourceInfo.fileName()));
             continue;
         }

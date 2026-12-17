@@ -19,9 +19,10 @@ target_include_directories(converter_core PUBLIC src)
 target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui PRIVATE shell32 ole32 uuid)
 
 add_library(converter_ui
+    src/BackgroundTask.cpp
     src/MainWindow.cpp
 )
-target_link_libraries(converter_ui PUBLIC converter_core Qt5::Widgets shell32)
+target_link_libraries(converter_ui PUBLIC converter_core Qt5::Widgets)
 
 add_executable(image-converter WIN32
     src/main.cpp

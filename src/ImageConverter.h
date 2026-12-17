@@ -20,6 +20,15 @@ struct ConversionPlan {
     int alreadyJpegCount = 0;
     int alreadyConvertedCount = 0;
     QStringList errors;
+    int errorCount = 0;
+
+    void addError(const QString &error)
+    {
+        ++errorCount;
+        if (errors.size() < 10) {
+            errors.append(error);
+        }
+    }
 };
 
 // Where planned JPEGs go: next to each source by default, or into a results folder.

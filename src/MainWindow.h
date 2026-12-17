@@ -1,5 +1,7 @@
 #pragma once
 
+#include "BackgroundTask.h"
+
 #include <QMainWindow>
 #include <QStringList>
 
@@ -21,6 +23,7 @@ public:
     void selectInputs(const QStringList &paths);
 
 protected:
+    void closeEvent(QCloseEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 
@@ -43,6 +46,7 @@ private:
     QCheckBox *trashSourcesCheck_ = nullptr;
     QLabel *statusLabel_ = nullptr;
     QPushButton *processButton_ = nullptr;
+    BackgroundTask task_ {this};
 };
 
 // "Осталось …" for the progress dialog, estimated from the bytes converted so far;

@@ -3,7 +3,7 @@
 #include "ImageConverter.h"
 #include "RecycleBin.h"
 
-#include <QApplication>
+#include <QCloseEvent>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QDesktopServices>
@@ -18,30 +18,44 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <atomic>
-#include <chrono>
-#include <future>
+#include <limits>
+#include <algorithm>
 
 namespace {
 
 const QString resultsFolderName = QStringLiteral("JPG");
 
-// Runs work on a worker thread, keeping the window responsive and Cancel live until it finishes.
-template <typename Work>
-auto runInBackground(QProgressDialog &progress, std::atomic_bool &cancelRequested, Work work)
-{
-    auto pending = std::async(std::launch::async, std::move(work));
-    while (pending.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready) {
-        QApplication::processEvents();
-        cancelRequested = progress.wasCanceled();
+struct Summary {
+    int found = 0;
+    int converted = 0;
+    int alreadyJpeg = 0;
+    int alreadyConverted = 0;
+    int trashed = 0;
+    int errors = 0;
+    int warnings = 0;
+    QStringList firstErrors;
+    QStringList firstWarnings;
+    QString firstOutput;
+
+    void addWarning(const QString &name, const QString &message)
+    {
+        if (++warnings <= 10) {
+            firstWarnings.append(QStringLiteral("%1 — %2").arg(name, message));
+        }
     }
-    return pending.get();
-}
+
+    void addError(const QString &name, const QString &message)
+    {
+        if (++errors <= 10) {
+            firstErrors.append(QStringLiteral("%1 — %2").arg(name, message));
+        }
+    }
+};
 
 QStringList draggedPaths(const QMimeData *mimeData)
 {
@@ -61,7 +75,12 @@ QString remainingTimeText(qint64 elapsedMs, qint64 doneBytes, qint64 totalBytes)
     if (elapsedMs < 1500 || doneBytes <= 0 || totalBytes <= doneBytes) {
         return {};
     }
-    const qint64 seconds = elapsedMs * (totalBytes - doneBytes) / doneBytes / 1000;
+    const long double estimate = static_cast<long double>(elapsedMs)
+        * (totalBytes - doneBytes) / doneBytes / 1000;
+    if (estimate >= std::numeric_limits<qint64>::max() - 60) {
+        return {};
+    }
+    const auto seconds = static_cast<qint64>(estimate);
     if (seconds < 60) {
         return QStringLiteral("Осталось меньше минуты");
     }
@@ -131,6 +150,7 @@ void MainWindow::buildUi()
 
     root->addStretch();
     statusLabel_ = new QLabel;
+    statusLabel_->setTextFormat(Qt::PlainText);
     statusLabel_->setAlignment(Qt::AlignCenter);
     statusLabel_->setWordWrap(true);
     root->addWidget(statusLabel_);
@@ -199,6 +219,9 @@ void MainWindow::chooseInput()
 
 void MainWindow::selectInputs(const QStringList &paths)
 {
+    if (task_.active()) {
+        return;
+    }
     for (const QString &path : paths) {
         if (QFileInfo(path).isDir()) {
             folderModeButton_->setChecked(true);
@@ -226,13 +249,17 @@ void MainWindow::selectInputs(const QStringList &paths)
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (!draggedPaths(event->mimeData()).isEmpty()) {
+    if (!task_.active() && !draggedPaths(event->mimeData()).isEmpty()) {
         event->acceptProposedAction();
     }
 }
 
 void MainWindow::dropEvent(QDropEvent *event)
 {
+    if (task_.active()) {
+        event->ignore();
+        return;
+    }
     selectInputs(draggedPaths(event->mimeData()));
     event->acceptProposedAction();
 }
@@ -258,142 +285,131 @@ void MainWindow::setSelection(const QStringList &paths)
         "Размеры картинок не изменяются."));
 }
 
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (task_.deferClose()) {
+        event->ignore();
+        return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
 void MainWindow::processImages()
 {
-    std::atomic_bool cancelRequested {false};
-    QProgressDialog progress(
-        QStringLiteral("Поиск изображений…"),
-        QStringLiteral("Отмена"),
-        0,
-        0,
-        this);
-    progress.setWindowTitle(QStringLiteral("Обработка"));
-    progress.setWindowModality(Qt::WindowModal);
-    // Shown at once so the window is blocked before a repeated click can start a second run.
-    progress.show();
-
-    const QStringList selectedPaths = selectedPaths_;
-    const bool folderMode = folderModeButton_->isChecked();
+    if (selectedPaths_.isEmpty() || task_.active()) {
+        return;
+    }
+    const QStringList paths = selectedPaths_;
+    const bool folder = folderModeButton_->isChecked();
+    const bool recycle = trashSourcesCheck_->isChecked();
     const OutputLocation location = resultsFolderCheck_->isChecked()
-        ? OutputLocation {resultsFolderName, folderMode ? selectedPaths.first() : QString()}
+        ? OutputLocation {resultsFolderName, folder ? paths.first() : QString()}
         : OutputLocation {};
-    int foundCount = 0;
-    const ConversionPlan plan = runInBackground(progress, cancelRequested, [&] {
-        const QStringList sourceFiles = folderMode
-            ? ImageConverter::discoverImages(selectedPaths.first(), &cancelRequested)
-            : selectedPaths;
-        foundCount = sourceFiles.size();
-        return ImageConverter::plan(sourceFiles, location, &cancelRequested);
-    });
-    if (cancelRequested) {
-        statusLabel_->setText(QStringLiteral("Обработка отменена"));
-        return;
-    }
-    if (foundCount == 0) {
-        progress.hide();
-        QMessageBox::information(
-            this,
-            QStringLiteral("Нет изображений"),
-            QStringLiteral("Не найдено файлов PNG, JPG, JPEG или WebP."));
-        return;
-    }
 
-    int converted = 0;
-    QStringList errors = plan.errors;
-    QStringList warnings;
-    const bool trashSources = trashSourcesCheck_->isChecked();
-    int trashed = 0;
-    bool cancelled = false;
-    progress.setRange(0, plan.items.size());
-    qint64 totalBytes = 0;
-    for (const ConversionPlanItem &item : plan.items) {
-        totalBytes += item.sourceSize;
-    }
-    qint64 doneBytes = 0;
-    QElapsedTimer elapsed;
-    elapsed.start();
-
-    for (int index = 0; index < plan.items.size(); ++index) {
-        if (progress.wasCanceled()) {
-            cancelled = true;
-            break;
-        }
-        const ConversionPlanItem &item = plan.items[index];
-        const QString remaining = remainingTimeText(elapsed.elapsed(), doneBytes, totalBytes);
-        progress.setLabelText(QStringLiteral("Конвертация %1 из %2: %3%4")
-            .arg(index + 1)
-            .arg(plan.items.size())
-            .arg(QFileInfo(item.sourcePath).fileName(),
-                 remaining.isEmpty() ? QString() : QLatin1Char('\n') + remaining));
-        progress.setValue(index);
-
-        const ConversionResult result = runInBackground(progress, cancelRequested, [&item, &cancelRequested] {
-            return ImageConverter::convert(item.sourcePath, item.outputPath, &cancelRequested);
-        });
-        doneBytes += item.sourceSize;
-        if (result.ok()) {
-            ++converted;
-            if (!result.warning.isEmpty()) {
-                warnings.append(QStringLiteral("%1 — %2")
-                    .arg(QFileInfo(item.sourcePath).fileName(), result.warning));
+    task_.start(QStringLiteral("Поиск изображений…"),
+        [paths, folder, location, recycle](const std::atomic_bool &cancel,
+                                           const BackgroundTask::Report &report) {
+            Summary summary;
+            const QStringList files = folder
+                ? ImageConverter::discoverImages(paths.first(), &cancel) : paths;
+            summary.found = files.size();
+            if (files.isEmpty() || cancel.load()) {
+                return summary;
             }
-            if (trashSources && !cancelRequested) {
+            const auto plan = ImageConverter::plan(files, location, &cancel);
+            summary.alreadyJpeg = plan.alreadyJpegCount;
+            summary.alreadyConverted = plan.alreadyConvertedCount;
+            summary.errors = plan.errorCount;
+            summary.firstErrors = plan.errors;
+            qint64 totalBytes = 0;
+            for (const auto &item : plan.items) {
+                if (cancel.load()) {
+                    return summary;
+                }
+                totalBytes += item.sourceSize;
+            }
+
+            QElapsedTimer elapsed;
+            elapsed.start();
+            qint64 doneBytes = 0;
+            for (int i = 0; i < plan.items.size() && !cancel.load(); ++i) {
+                const auto &item = plan.items.at(i);
+                const QString name = QFileInfo(item.sourcePath).fileName();
+                const QString remaining = remainingTimeText(elapsed.elapsed(), doneBytes, totalBytes);
+                report(i, plan.items.size(), QStringLiteral("Конвертация %1 из %2\n%3%4")
+                    .arg(i + 1).arg(plan.items.size()).arg(name,
+                        remaining.isEmpty() ? QString() : QLatin1Char('\n') + remaining));
+                doneBytes += item.sourceSize;
+                if (item.version.valid && !item.version.matches(item.sourcePath)) {
+                    summary.addError(name, QStringLiteral("Исходник изменился после поиска"));
+                    continue;
+                }
+                const auto result = ImageConverter::convert(item.sourcePath, item.outputPath, &cancel);
+                if (!result.ok()) {
+                    if (!cancel.load()) {
+                        summary.addError(name, result.error);
+                    }
+                    continue;
+                }
+                ++summary.converted;
+                if (summary.firstOutput.isEmpty()) {
+                    summary.firstOutput = item.outputPath;
+                }
                 if (!result.warning.isEmpty()) {
-                    warnings.append(QStringLiteral("%1 — анимированный исходник оставлен на месте")
-                        .arg(QFileInfo(item.sourcePath).fileName()));
-                } else if (RecycleRequest {item, FileStamp::read(item.outputPath)}.recycle(cancelRequested)) {
-                    ++trashed;
-                } else {
-                    warnings.append(QStringLiteral("%1 — не удалось безопасно отправить исходник в Корзину")
-                        .arg(QFileInfo(item.sourcePath).fileName()));
+                    summary.addWarning(name, result.warning + (recycle
+                        ? QStringLiteral(". Исходник оставлен на месте") : QString()));
+                } else if (recycle && !cancel.load()) {
+                    const RecycleRequest request {item, FileStamp::read(item.outputPath)};
+                    if (request.recycle(cancel)) {
+                        ++summary.trashed;
+                    } else if (!cancel.load()) {
+                        summary.addWarning(name, QStringLiteral("Не удалось безопасно отправить исходник в Корзину"));
+                    }
                 }
             }
-        } else if (!cancelRequested) {
-            errors.append(QStringLiteral("%1 — %2")
-                .arg(QFileInfo(item.sourcePath).fileName(), result.error));
-        }
-        if (cancelRequested) {
-            cancelled = true;
-            break;
-        }
-    }
-    progress.hide();
-
-    QString summary = QStringLiteral(
-        "Создано JPEG: %1\nУже были настоящими JPG: %2\n"
-        "Уже сконвертированы ранее: %3\nОшибок: %4")
-        .arg(converted)
-        .arg(plan.alreadyJpegCount)
-        .arg(plan.alreadyConvertedCount)
-        .arg(errors.size());
-    if (cancelled) {
-        summary.prepend(QStringLiteral("Обработка отменена.\n\n"));
-    }
-    if (!errors.isEmpty()) {
-        summary += QStringLiteral("\n\nПервые ошибки:\n");
-        summary += errors.mid(0, 10).join(QLatin1Char('\n'));
-    }
-    if (!warnings.isEmpty()) {
-        summary += QStringLiteral("\n\nПредупреждения:\n");
-        summary += warnings.mid(0, 10).join(QLatin1Char('\n'));
-    }
-    summary += trashed > 0
-        ? QStringLiteral("\n\nИсходники отправлены в Корзину: %1").arg(trashed)
-        : QStringLiteral("\n\nИсходные файлы не изменены.");
-
-    statusLabel_->setText(QStringLiteral("Последняя обработка: создано %1 JPEG").arg(converted));
-    QMessageBox box(
-        QMessageBox::Information,
-        cancelled ? QStringLiteral("Отменено") : QStringLiteral("Готово"),
-        summary,
-        QMessageBox::Ok,
-        this);
-    QPushButton *openFolderButton = box.addButton(QStringLiteral("Открыть папку"), QMessageBox::ActionRole);
-    box.exec();
-    if (box.clickedButton() == openFolderButton) {
-        const QDir base(folderMode ? selectedPaths.first() : QFileInfo(selectedPaths.first()).absolutePath());
-        const bool hasResults = !location.resultsFolderName.isEmpty() && base.exists(location.resultsFolderName);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(
-            hasResults ? base.filePath(location.resultsFolderName) : base.path()));
-    }
+            return summary;
+        },
+        [this, paths, folder, location](const Summary &result, bool cancelled) {
+            if (cancelled && result.converted == 0 && result.errors == 0) {
+                statusLabel_->setText(QStringLiteral("Обработка отменена"));
+                return;
+            }
+            if (!result.found) {
+                QMessageBox::information(this, QStringLiteral("Нет изображений"),
+                    QStringLiteral("Не найдено файлов PNG, JPG, JPEG или WebP."));
+                return;
+            }
+            QString summary = QStringLiteral(
+                "Создано JPEG: %1\nУже были настоящими JPG: %2\n"
+                "Уже сконвертированы ранее: %3\nОшибок: %4")
+                .arg(result.converted).arg(result.alreadyJpeg).arg(result.alreadyConverted).arg(result.errors);
+            if (cancelled) {
+                summary.prepend(QStringLiteral("Обработка отменена.\n\n"));
+            }
+            if (result.errors) {
+                summary += QStringLiteral("\n\nПервые ошибки:\n") + result.firstErrors.join(QLatin1Char('\n'));
+            }
+            if (result.warnings) {
+                summary += QStringLiteral("\n\nПредупреждения (%1):\n").arg(result.warnings)
+                    + result.firstWarnings.join(QLatin1Char('\n'));
+            }
+            summary += result.trashed > 0
+                ? QStringLiteral("\n\nИсходники отправлены в Корзину: %1").arg(result.trashed)
+                : QStringLiteral("\n\nИсходные файлы не изменены.");
+            statusLabel_->setText(QStringLiteral("Последняя обработка: создано %1 JPEG").arg(result.converted));
+            QMessageBox box(QMessageBox::Information,
+                cancelled ? QStringLiteral("Отменено") : QStringLiteral("Готово"),
+                summary, QMessageBox::Ok, this);
+            box.setTextFormat(Qt::PlainText);
+            auto *openButton = box.addButton(QStringLiteral("Открыть папку"), QMessageBox::ActionRole);
+            box.exec();
+            if (box.clickedButton() == openButton) {
+                const QDir base(folder ? paths.first() : QFileInfo(paths.first()).absolutePath());
+                const bool grouped = !location.resultsFolderName.isEmpty() && base.exists(location.resultsFolderName);
+                const QString target = !folder && !result.firstOutput.isEmpty()
+                    ? QFileInfo(result.firstOutput).absolutePath()
+                    : (grouped ? base.filePath(location.resultsFolderName) : base.path());
+                QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+            }
+        });
 }
