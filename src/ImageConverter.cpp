@@ -13,6 +13,7 @@ namespace {
 
 constexpr qint64 maximumInputPixels = 250'000'000;
 constexpr qint64 maximumOptimizedPixels = 16'000'000;
+constexpr int maximumJpegSide = 65'500;
 
 bool isJpegFormat(QByteArray format)
 {
@@ -52,9 +53,12 @@ QString convertedFrom(const QString &jpegPath)
 }
 
 // Composites premultiplied pixels over white in place and relabels the buffer as opaque RGB32.
-void flattenOntoWhite(QImage &image)
+bool flattenOntoWhite(QImage &image, const std::atomic_bool *cancelRequested)
 {
     for (int y = 0; y < image.height(); ++y) {
+        if (isCancelled(cancelRequested)) {
+            return false;
+        }
         auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
         for (int x = 0; x < image.width(); ++x) {
             const QRgb pixel = line[x];
@@ -62,7 +66,7 @@ void flattenOntoWhite(QImage &image)
             line[x] = qRgb(qRed(pixel) + background, qGreen(pixel) + background, qBlue(pixel) + background);
         }
     }
-    image.reinterpretAsFormat(QImage::Format_RGB32);
+    return image.reinterpretAsFormat(QImage::Format_RGB32);
 }
 
 // Empty when the source itself lies inside the results folder: that is earlier output, not input.
@@ -183,7 +187,7 @@ ConversionPlan ImageConverter::plan(
         if (isJpegFormat(sourceInfo.suffix().toLatin1())) {
             QImageReader reader(sourcePath);
             reader.setDecideFormatFromContent(true);
-            if (isJpegFormat(reader.format())) {
+            if (isJpegFormat(reader.format()) && !reader.size().isEmpty()) {
                 // Output of an earlier run is not one of the user's pictures.
                 if (reader.text(convertedFromKey).isEmpty()) {
                     ++result.alreadyJpegCount;
@@ -217,13 +221,20 @@ ConversionResult ImageConverter::convert(
     reader.setAutoTransform(true);
 
     const QSize encodedSize = reader.size();
-    if (encodedSize.isValid()
-        && static_cast<qint64>(encodedSize.width()) * encodedSize.height()
-            > maximumInputPixels) {
-        return {QStringLiteral("Изображение слишком большое для безопасной обработки")};
+    if (encodedSize.isEmpty()) {
+        return {readErrorText(reader.error())};
+    }
+    if (qint64(encodedSize.width()) * encodedSize.height() > maximumInputPixels) {
+        return {QStringLiteral("Размер изображения превышает 250 Мпикс")};
+    }
+    if (encodedSize.width() > maximumJpegSide || encodedSize.height() > maximumJpegSide) {
+        return {QStringLiteral("Для JPEG допустимо не более 65 500 пикселей по стороне")};
     }
 
-    const bool animated = reader.imageCount() > 1;
+    const bool animated = reader.supportsAnimation() && reader.imageCount() > 1;
+    if (isCancelled(cancelRequested)) {
+        return cancelledResult;
+    }
     QImage source = reader.read();
     if (source.isNull()) {
         return {readErrorText(reader.error())};
@@ -235,12 +246,17 @@ ConversionResult ImageConverter::convert(
     // Work in the decoded buffer itself: a second full-size copy doubles peak memory.
     if (source.hasAlphaChannel()) {
         source.convertTo(QImage::Format_ARGB32_Premultiplied);
-        flattenOntoWhite(source);
+        // Never reinterpret a smaller pixel format if the conversion failed.
+        if (source.format() != QImage::Format_ARGB32_Premultiplied
+            || !flattenOntoWhite(source, cancelRequested)) {
+            return isCancelled(cancelRequested) ? cancelledResult
+                : ConversionResult {QStringLiteral("Не удалось подготовить прозрачные пиксели")};
+        }
     } else if (source.format() != QImage::Format_RGB32
                && source.format() != QImage::Format_Grayscale8) {
         source.convertTo(QImage::Format_RGB32);
     }
-    if (source.isNull()) {
+    if (source.format() != QImage::Format_RGB32 && source.format() != QImage::Format_Grayscale8) {
         return {QStringLiteral("Недостаточно памяти для создания JPEG")};
     }
 

@@ -26,6 +26,7 @@ private slots:
     void writesIntoResultsFolder();
     void warnsWhenAnimationIsFlattened();
     void reportsReadErrorsInRussian();
+    void rejectsImpossibleJpegBeforeDecoding();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -343,6 +344,26 @@ void TestImageConverter::writesIntoResultsFolder()
     QCOMPARE(single.alreadyConvertedCount, 0);
     QCOMPARE(single.items.size(), 1);
     QCOMPARE(single.items[0].outputPath, root.filePath(QStringLiteral("sub/JPG/a.jpg")));
+}
+
+void TestImageConverter::rejectsImpossibleJpegBeforeDecoding()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString output = directory.filePath(QStringLiteral("result.jpg"));
+    QFile file(directory.filePath(QStringLiteral("huge.png")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray::fromBase64(
+        "iVBORw0KGgoAAAANSUhEUgAATiAAAE4gCAIAAABsEtFuAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"));
+    file.close();
+    const auto huge = ImageConverter::convert(file.fileName(), output);
+    QVERIFY2(huge.error.contains(QStringLiteral("250 Мпикс")), qPrintable(huge.error));
+    QImage strip(65'501, 2, QImage::Format_RGB32);
+    strip.fill(Qt::white);
+    QVERIFY(strip.save(file.fileName()));
+    const auto wide = ImageConverter::convert(file.fileName(), output);
+    QVERIFY(wide.error.contains(QStringLiteral("65 500")));
+    QVERIFY(!QFileInfo::exists(output));
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)
