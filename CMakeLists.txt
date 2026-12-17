@@ -24,6 +24,12 @@ add_library(converter_core
     src/RecycleBin.cpp
 )
 target_include_directories(converter_core PUBLIC src)
+if(WIN32)
+    # Limit declarations in the Windows headers to Windows 10 1607 (RS1).
+    # Precompiled dependencies are checked separately when packaging.
+    target_compile_definitions(converter_core PUBLIC
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000002)
+endif()
 target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui
     PRIVATE shell32 ole32 uuid bcrypt JPEG::JPEG PNG::PNG WebP::webp)
 

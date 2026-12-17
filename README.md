@@ -145,9 +145,12 @@ SmartScreen перестаёт предупреждать не сразу, а п
 | `ISCC.exe` | `IMAGE_CONVERTER_ISCC` | `..\Image program\tools\inno\ISCC.exe`, `Program Files (x86)\Inno Setup 6`, `%LOCALAPPDATA%\Programs\Inno Setup 6` |
 
 MSYS2 постоянно обновляет пакеты. Проверенная связка: GCC 16.2, Qt 5.15.19,
-CMake 4.4.2. `package-windows.ps1` проверяет DLL только на один известный
-несовместимый с 1607 вызов, поэтому после обновления MSYS2 сборку стоит
-запустить на настоящей Windows 10 1607.
+CMake 4.4.2. Для заголовков Windows выбрана версия 1607 (RS1, сборка 14393).
+`package-windows.ps1` проверяет архитектуру EXE и DLL в переносимой сборке,
+исключает Qt 6 и несколько несовместимых прямых вызовов Windows, в том числе
+функции описания потоков и новые функции DPI. Проверки упаковки запускаются
+через `tests/TestLegacyCompatibility.ps1` и `tests/TestPackageStage.ps1`.
+После обновления MSYS2 стоит проверить запуск и обработку на Windows 10 1607.
 
 ## Перенос на новый ПК
 

@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $projectDir 'windows-toolchain.ps1')
 . (Join-Path $projectDir 'packaging\PackageStage.ps1')
+. (Join-Path $projectDir 'packaging\LegacyCompatibility.ps1')
 $pluginRoot = Join-Path $qtRoot 'share\qt5\plugins'
 $buildScript = Join-Path $projectDir 'build-windows.ps1'
 $dependencyReader = Join-Path $toolBin 'objdump.exe'
@@ -125,10 +126,7 @@ Invoke-PackageBuild -Destination $distRoot -Build {
 
     foreach ($binary in Get-ChildItem -LiteralPath $portableDir -Recurse -File |
             Where-Object { $_.Extension -in @('.exe', '.dll') }) {
-        if (& $dependencyReader -p $binary.FullName |
-            Select-String -SimpleMatch 'SetThreadDescription') {
-            throw "Windows 10 1607-incompatible import in $($binary.Name)"
-        }
+        Assert-LegacyBinary -Path $binary.FullName -DependencyReader $dependencyReader
     }
 
     # Optional Authenticode signing so SmartScreen sees a known publisher. Set IMAGE_CONVERTER_SIGN_PFX
@@ -159,10 +157,7 @@ Invoke-PackageBuild -Destination $distRoot -Build {
         if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
             throw "Installer output not found: $installerPath"
         }
-        if (& $dependencyReader -p $installerPath |
-            Select-String -SimpleMatch 'SetThreadDescription') {
-            throw 'Windows 10 1607-incompatible import in installer.'
-        }
+        Assert-LegacyBinary -Path $installerPath -DependencyReader $dependencyReader -Installer
         Add-Signature $installerPath
     }
     else {
