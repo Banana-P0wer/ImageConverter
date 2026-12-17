@@ -36,6 +36,8 @@ FileStamp fileStamp(HANDLE handle)
 {
     BY_HANDLE_FILE_INFORMATION info {};
     const BOOL success = GetFileInformationByHandle(handle, &info);
+    FILE_BASIC_INFO basic {};
+    const bool hasBasicInfo = GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof basic);
     if (!success || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
         return {};
     }
@@ -46,6 +48,7 @@ FileStamp fileStamp(HANDLE handle)
         number(info.ftCreationTime.dwHighDateTime, info.ftCreationTime.dwLowDateTime),
         number(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime),
         number(info.nFileSizeHigh, info.nFileSizeLow),
+        hasBasicInfo ? static_cast<quint64>(basic.ChangeTime.QuadPart) : 0,
         true
     };
 }

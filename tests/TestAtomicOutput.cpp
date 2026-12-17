@@ -1,4 +1,5 @@
 #include "AtomicOutput.h"
+#include "FileStamp.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -15,6 +16,7 @@ class TestAtomicOutput final : public QObject {
 
 private slots:
     void cancellationPreservesOldFile();
+    void detectsInPlaceChangeWithRestoredDate();
     void cannotReplaceUnexpectedFile();
     void simultaneousWritersPublishOnlyOnce();
     void publishesOnlyCompleteFile();
@@ -45,6 +47,33 @@ QStringList files(const QTemporaryDir &folder)
 }
 
 } // namespace
+
+void TestAtomicOutput::detectsInPlaceChangeWithRestoredDate()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath("photo.jpg");
+    const auto modified = QDateTime::fromMSecsSinceEpoch(1600000000000);
+    QFile file(path);
+    const auto rewrite = [&](const QByteArray &data) {
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QCOMPARE(file.write(data), qint64(data.size()));
+        QVERIFY(file.flush());
+        QVERIFY(file.setFileTime(modified, QFileDevice::FileModificationTime));
+        file.close();
+    };
+    rewrite("before");
+    const auto confirmed = FileStamp::read(path);
+    QVERIFY(confirmed.matches(path));
+    QTest::qWait(25);
+    rewrite("edited");
+    const auto now = FileStamp::read(path);
+    QCOMPARE(now.index, confirmed.index);
+    QCOMPARE(now.size, confirmed.size);
+    QCOMPARE(now.modified, confirmed.modified);
+    QCOMPARE(now.created, confirmed.created);
+    QVERIFY(!confirmed.matches(path));
+}
 
 void TestAtomicOutput::cancellationPreservesOldFile()
 {

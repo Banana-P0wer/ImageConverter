@@ -9,6 +9,9 @@ struct FileStamp {
     quint64 created = 0;
     quint64 modified = 0;
     quint64 size = 0;
+    // Filesystems such as NTFS track edits even when an editor restores the
+    // original last-write date and leaves the file length unchanged.
+    quint64 changed = 0;
     bool valid = false;
 
     [[nodiscard]] static FileStamp read(const QString &path);
