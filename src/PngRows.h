@@ -28,10 +28,9 @@ public:
 private:
     png_struct_def *png_ = nullptr;
     png_info_def *info_ = nullptr;
-    QImage wideRow_;
     QSize size_;
     QSize density_;
     int next_ = 0;
     QImage::Format format_ = QImage::Format_Invalid;
-    QByteArray rgb16_;
+    QByteArray samples16_;
 };

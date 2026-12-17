@@ -1,8 +1,8 @@
 #include "PngRows.h"
+#include "PngSamples.h"
 
 #include <QIODevice>
 #include <QtEndian>
-#include <cstring>
 #include <png.h>
 
 namespace {
@@ -85,33 +85,18 @@ bool PngRows::begin(QIODevice &input, QSize expected)
     if (png_get_pHYs(png_, info_, &x, &y, &unit) && unit == PNG_RESOLUTION_METER) {
         density_ = {int(x), int(y)};
     }
-    const bool gray = type == PNG_COLOR_TYPE_GRAY;
-    int bytesPerPixel = depth / 8;
-    if (type == PNG_COLOR_TYPE_RGB) {
-        // libjpeg accepts packed RGB directly. Avoid adding then discarding
-        // a filler byte and swapping red and blue on every pixel.
+    const int bytesPerPixel = png_get_channels(png_, info_) * (depth / 8);
+    if (type == PNG_COLOR_TYPE_RGBA) {
+        format_ = QImage::Format_ARGB32_Premultiplied;
+    } else if (type == PNG_COLOR_TYPE_RGB) {
+        // No filler or channel swap needed for packed RGB.
         format_ = QImage::Format_RGB888;
-        bytesPerPixel *= 3;
-        if (depth == 16) {
-            rgb16_.resize(expected.width() * bytesPerPixel);
-        }
-    } else if (gray && depth == 8) {
-        format_ = QImage::Format_Grayscale8;
     } else {
-        format_ = gray ? QImage::Format_RGB32 : QImage::Format_ARGB32_Premultiplied;
-        if (!gray) {
-            bytesPerPixel *= 4;
-        }
-        if (depth == 16) {
-            // Preserve Qt's premultiplication and rounding for transparency.
-            wideRow_ = QImage(expected.width(), 1, gray ? QImage::Format_Grayscale16 : QImage::Format_RGBA64);
-            if (wideRow_.isNull()) {
-                return false;
-            }
-            png_set_swap(png_);
-        } else {
-            png_set_bgr(png_);
-        }
+        // Keep the existing JPEG component count for both gray formats.
+        format_ = depth == 8 ? QImage::Format_Grayscale8 : QImage::Format_RGB32;
+    }
+    if (depth == 16) {
+        samples16_.resize(expected.width() * bytesPerPixel);
     }
     png_read_update_info(png_, info_);
     if (png_get_rowbytes(png_, info_) != png_size_t(bytesPerPixel) * expected.width()) {
@@ -129,29 +114,30 @@ bool PngRows::read(uchar *row)
     if (setjmp(png_jmpbuf(png_))) {
         return false;
     }
-    auto *buffer = rgb16_.isEmpty() ? row : reinterpret_cast<uchar *>(rgb16_.data());
-    png_read_row(png_, wideRow_.isNull() ? buffer : wideRow_.bits(), nullptr);
+    auto *buffer = samples16_.isEmpty() ? row : reinterpret_cast<uchar *>(samples16_.data());
+    png_read_row(png_, buffer, nullptr);
     if (++next_ == size_.height()) {
         // Consume and validate the final IDAT and IEND before publishing.
         png_read_end(png_, nullptr);
     }
-    if (!rgb16_.isEmpty()) {
-        // PNG is big endian. Round to the nearest 8-bit sample, as Qt does.
-        const int channels = size_.width() * 3;
-        for (int i = 0; i < channels; ++i) {
-            row[i] = uchar((qFromBigEndian<quint16>(buffer + 2 * i) + 128u) / 257u);
+    if (!samples16_.isEmpty()) {
+        const auto *samples = reinterpret_cast<const uchar *>(samples16_.constData());
+        const int width = size_.width();
+        if (hasAlpha()) {
+            PngSamples::decodeRgba16(samples, row, width);
+        } else if (format_ == QImage::Format_RGB32) {
+            auto *pixels = reinterpret_cast<QRgb *>(row);
+            for (int x = 0; x < width; ++x) {
+                const int v = PngSamples::sample16(samples, x);
+                pixels[x] = qRgb(v, v, v);
+            }
+        } else {
+            for (int i = 0; i < width * 3; ++i) {
+                row[i] = uchar(PngSamples::sample16(samples, i));
+            }
         }
-    } else if (!wideRow_.isNull()) {
-        const auto converted = wideRow_.convertToFormat(format_);
-        if (converted.isNull()) {
-            return false;
-        }
-        std::memcpy(row, converted.constBits(), sizeof(QRgb) * size_.width());
     } else if (hasAlpha()) {
-        auto *pixels = reinterpret_cast<QRgb *>(row);
-        for (int x = 0; x < size_.width(); ++x) {
-            pixels[x] = qPremultiply(pixels[x]);
-        }
+        PngSamples::decodeRgba8(row, size_.width());
     }
     return true;
 }

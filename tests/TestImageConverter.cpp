@@ -1,6 +1,7 @@
 #include "ImageConverter.h"
 #include "RecycleBin.h"
 #include "PngRows.h"
+#include "PngSamples.h"
 #include "WebpImage.h"
 
 #include <QBuffer>
@@ -20,6 +21,7 @@ class TestImageConverter final : public QObject {
     Q_OBJECT
 
 private slots:
+    void alphaRowsPreserveRoundingAndPadding();
     void deepAndGrayPngRowsMatchQt();
     void packedWebpMatchesFullJpeg();
     void incrementalWebpPreservesTransparencyAndRejectsShortReads();
@@ -55,6 +57,45 @@ private slots:
     void ignoresOnlyRootResultsAndRejectsEscapingPaths();
     void groupedOutputDoesNotFollowJunctions();
 };
+
+void TestImageConverter::alphaRowsPreserveRoundingAndPadding()
+{
+    // One-pixel offset, unaligned rows and every possible 8-bit (value, alpha)
+    // pair. Three additional pixels exercise the scalar tail.
+    constexpr int width = 256 * 256 + 3;
+    QByteArray bytes(4 * (width + 2), '!');
+    QByteArray wide(8 * width, 0);
+    QImage expected(width, 1, QImage::Format_ARGB32_Premultiplied);
+    QImage full(width, 1, QImage::Format_RGBA64);
+    auto *raw = reinterpret_cast<uchar *>(bytes.data() + 4);
+    auto *rgba = reinterpret_cast<QRgba64 *>(full.bits());
+    auto *pixels = reinterpret_cast<QRgb *>(expected.bits());
+    for (int i = 0; i < width; ++i) {
+        const int v = i & 255;
+        const int a = (i >> 8) & 255;
+        raw[4 * i] = uchar(v);
+        raw[4 * i + 1] = uchar(255 - v);
+        raw[4 * i + 2] = uchar(v ^ a);
+        raw[4 * i + 3] = uchar(a);
+        pixels[i] = qPremultiply(qRgba(v, 255 - v, v ^ a, a));
+        rgba[i] = QRgba64::fromRgba64(quint16(i * 755), quint16(65535 - i),
+                                      quint16(i * 13), quint16(i));
+    }
+    const auto preserved = [&] {
+        return bytes.startsWith("!!!!") && bytes.endsWith("!!!!");
+    };
+    PngSamples::decodeRgba8(raw, width);
+    QVERIFY(preserved());
+    QCOMPARE(bytes.mid(4, width * 4),
+             QByteArray::fromRawData(reinterpret_cast<const char *>(expected.constBits()), width * 4));
+
+    qToBigEndian<quint16>(full.constBits(), width * 4, wide.data());
+    PngSamples::decodeRgba16(reinterpret_cast<const uchar *>(wide.constData()), raw, width);
+    QVERIFY(preserved());
+    const auto reference = full.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QCOMPARE(bytes.mid(4, width * 4),
+             QByteArray::fromRawData(reinterpret_cast<const char *>(reference.constBits()), width * 4));
+}
 
 void TestImageConverter::deepAndGrayPngRowsMatchQt()
 {
