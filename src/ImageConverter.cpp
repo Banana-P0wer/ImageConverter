@@ -290,14 +290,20 @@ bool usableDirectory(const QFileInfo &source, const QString &directory, bool cre
 // Index only conflict names once per directory, without decoding other photos.
 using ConflictIndex = QHash<QString, QMultiHash<QString, QString>>;
 
+// An unprocessed source is already reserved. Track duplicates in the same
+// table instead of retaining a second copy of every case-folded full path.
+enum class NameUse { PendingSource, Reserved };
+using ReservedNames = QHash<QString, NameUse>;
+
 QString outputPathFor(const QFileInfo &sourceInfo, const QString &outputDirectory,
-                      QSet<QString> &reserved, ConflictIndex &index, const std::atomic_bool *cancel)
+                      ReservedNames &reserved, ConflictIndex &index, const std::atomic_bool *cancel)
 {
     const QDir directory(outputDirectory);
     const QString base = sourceInfo.completeBaseName();
     const QString first = directory.absoluteFilePath(base + QStringLiteral(".jpg"));
     QString digest;
-    if (QFileInfo::exists(first) && isPreviousOutput(first, sourceInfo, digest, cancel)) {
+    const bool firstExists = QFileInfo::exists(first);
+    if (firstExists && isPreviousOutput(first, sourceInfo, digest, cancel)) {
         return {};
     }
     const QString key = outputDirectory.toCaseFolded();
@@ -337,17 +343,16 @@ QString outputPathFor(const QFileInfo &sourceInfo, const QString &outputDirector
                 (base.size() + suffix.size() <= 255 ? base : compact) + suffix);
         }
         const QString folded = candidate.toCaseFolded();
-        if (!reserved.contains(folded) && !QFileInfo::exists(candidate)) {
-            reserved.insert(folded);
+        // Planning is advisory. AtomicOutput still rejects late collisions.
+        if (!reserved.contains(folded) && !(attempt ? QFileInfo::exists(candidate) : firstExists)) {
+            reserved.insert(folded, NameUse::Reserved);
             return candidate;
         }
     }
     return {};
 }
 
-} // namespace
-
-bool ImageConverter::isSupportedImage(const QString &filePath)
+bool supportedSuffix(const QString &suffix)
 {
     static const QSet<QString> extensions = {
         QStringLiteral("jpg"),
@@ -355,7 +360,14 @@ bool ImageConverter::isSupportedImage(const QString &filePath)
         QStringLiteral("png"),
         QStringLiteral("webp")
     };
-    return extensions.contains(QFileInfo(filePath).suffix().toLower());
+    return extensions.contains(suffix.toLower());
+}
+
+} // namespace
+
+bool ImageConverter::isSupportedImage(const QString &filePath)
+{
+    return supportedSuffix(QFileInfo(filePath).suffix());
 }
 
 QStringList ImageConverter::discoverImages(
@@ -391,7 +403,7 @@ QStringList ImageConverter::discoverImages(
                     && !(directory == root && info.fileName().compare(excludedRootFolder, Qt::CaseInsensitive) == 0)) {
                     pending.append(path);
                 }
-            } else if (isSupportedImage(path)) {
+            } else if (supportedSuffix(info.suffix())) {
                 result.append(path);
             }
         }
@@ -418,14 +430,13 @@ ConversionPlan ImageConverter::plan(
         result.addError(QStringLiteral("Недопустимое имя подпапки для результатов"));
         return result;
     }
-    QSet<QString> reserved;
-    QSet<QString> seen;
+    ReservedNames reserved;
     ConflictIndex index;
     for (const QString &sourcePath : sourcePaths) {
         if (isCancelled(cancelRequested)) {
             return {};
         }
-        reserved.insert(QFileInfo(sourcePath).absoluteFilePath().toCaseFolded());
+        reserved.insert(QFileInfo(sourcePath).absoluteFilePath().toCaseFolded(), NameUse::PendingSource);
     }
 
     for (const QString &sourcePath : sourcePaths) {
@@ -433,17 +444,19 @@ ConversionPlan ImageConverter::plan(
             break;
         }
         const QFileInfo sourceInfo(sourcePath);
-        const QString identity = sourceInfo.absoluteFilePath().toCaseFolded();
-        if (seen.contains(identity)) {
+        const auto absolute = sourceInfo.absoluteFilePath();
+        auto entry = reserved.find(absolute.toCaseFolded());
+        if (entry == reserved.end() || entry.value() != NameUse::PendingSource) {
             continue;
         }
-        seen.insert(identity);
+        entry.value() = NameUse::Reserved;
         if (!sourceInfo.isFile() || !sourceInfo.isReadable()) {
             result.addError(
                 QStringLiteral("%1 — файл недоступен").arg(sourceInfo.fileName()));
             continue;
         }
-        if (!isSupportedImage(sourcePath)) {
+        const auto suffix = sourceInfo.suffix();
+        if (!supportedSuffix(suffix)) {
             result.addError(
                 QStringLiteral("%1 — формат не поддерживается").arg(sourceInfo.fileName()));
             continue;
@@ -452,7 +465,7 @@ ConversionPlan ImageConverter::plan(
         if (outputDirectory.isEmpty()) {
             continue;
         }
-        if (isJpegFormat(sourceInfo.suffix().toLatin1())) {
+        if (isJpegFormat(suffix.toLatin1())) {
             ImageInput file(sourcePath, cancelRequested);
             const auto status = file.prepare();
             if (status == ImageInput::Status::Cancelled) {
@@ -486,8 +499,7 @@ ConversionPlan ImageConverter::plan(
             ++result.alreadyConvertedCount;
             continue;
         }
-        result.items.append({sourceInfo.absoluteFilePath(), outputPath, sourceInfo.size(),
-                             FileStamp::read(sourceInfo.absoluteFilePath())});
+        result.items.append({absolute, outputPath, sourceInfo.size(), FileStamp::read(absolute)});
     }
     return result;
 }
