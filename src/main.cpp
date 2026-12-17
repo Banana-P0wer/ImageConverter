@@ -10,10 +10,10 @@ int main(int argc, char *argv[])
     QApplication application(argc, argv);
 
     MainWindow window;
+    window.show();
     // Explorer passes files or a folder dropped onto the exe or its shortcut as arguments.
     if (const QStringList arguments = QApplication::arguments(); arguments.size() > 1) {
         window.selectInputs(arguments.mid(1));
     }
-    window.show();
     return application.exec();
 }

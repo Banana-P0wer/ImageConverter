@@ -6,6 +6,7 @@
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 BackgroundTask::BackgroundTask(QMainWindow *window) : QDialog(window), window_(window)
@@ -38,14 +39,22 @@ BackgroundTask::~BackgroundTask()
     pool_.waitForDone();
 }
 
-void BackgroundTask::begin(const QString &caption)
+void BackgroundTask::begin(const QString &caption, int delayMs)
 {
     window_->centralWidget()->setEnabled(false);
     label_->setText(caption);
     progress_->setRange(0, 0);
     progress_->reset();
     cancelButton_->setEnabled(true);
-    show();
+    if (delayMs == 0) {
+        show();
+    } else {
+        QTimer::singleShot(delayMs, this, [this, token = current_] {
+            if (token == current_ && !token->load()) {
+                show();
+            }
+        });
+    }
 }
 
 BackgroundTask::Report BackgroundTask::reporter(const Token &token)

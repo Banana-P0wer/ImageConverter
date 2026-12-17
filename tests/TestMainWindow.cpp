@@ -34,6 +34,7 @@ private slots:
     void clickingActiveModeKeepsSelection();
     void selectInputPicksModeFromPath();
     void droppingFolderSelectsIt();
+    void cancellingSinglePathCheckKeepsPreviousSelection();
     void selectsSeveralImages();
     void estimatesRemainingTime();
     void convertBatchKeepsWindowResponsive();
@@ -112,18 +113,43 @@ void TestMainWindow::selectInputPicksModeFromPath()
     QVERIFY(folderButton && imageButton && processButton && pathEdit);
 
     window.selectInputs({imagePath});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     QVERIFY(imageButton->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(imagePath));
     QVERIFY(processButton->isEnabled());
 
     window.selectInputs({temporary.path()});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     QVERIFY(folderButton->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(temporary.path()));
     QVERIFY(processButton->isEnabled());
 
     window.selectInputs({textPath});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     QVERIFY(folderButton->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(temporary.path()));
+}
+
+void TestMainWindow::cancellingSinglePathCheckKeepsPreviousSelection()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath("file.png");
+    QVERIFY(QImage(4, 4, QImage::Format_RGB32).save(path));
+    MainWindow window;
+    window.show();
+    window.selectInputs({directory.path()});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
+    window.selectInputs({path});
+    QVERIFY(!window.centralWidget()->isEnabled());
+    auto *cancel = window.findChild<QPushButton *>("cancelTask");
+    QVERIFY(cancel && cancel->isEnabled());
+    cancel->click();
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
+    QCOMPARE(window.findChild<QLineEdit *>()->text(), QDir::toNativeSeparators(directory.path()));
+    QVERIFY(buttonWithText(window, QStringLiteral("ПАПКА"))->isChecked());
+    QTest::qWait(200);
+    QVERIFY(!QApplication::activeModalWidget());
 }
 
 void TestMainWindow::droppingFolderSelectsIt()
@@ -140,6 +166,7 @@ void TestMainWindow::droppingFolderSelectsIt()
     QVERIFY(enter.isAccepted());
     QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(&window, &drop);
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
 
     QCOMPARE(window.findChild<QLineEdit *>()->text(), QDir::toNativeSeparators(temporary.path()));
     QVERIFY(buttonWithText(window, QStringLiteral("Обработать"))->isEnabled());
@@ -158,6 +185,7 @@ void TestMainWindow::selectsSeveralImages()
 
     MainWindow window;
     window.selectInputs(paths);
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     QVERIFY(buttonWithText(window, QStringLiteral("КАРТИНКА"))->isChecked());
     QVERIFY(buttonWithText(window, QStringLiteral("Обработать"))->isEnabled());
     auto *pathEdit = window.findChild<QLineEdit *>();
@@ -165,6 +193,7 @@ void TestMainWindow::selectsSeveralImages()
     QCOMPARE(pathEdit->toolTip().count(QLatin1Char('\n')), 1);
 
     window.selectInputs({paths.first(), temporary.path()});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     QVERIFY(buttonWithText(window, QStringLiteral("ПАПКА"))->isChecked());
     QCOMPARE(pathEdit->text(), QDir::toNativeSeparators(temporary.path()));
 }
@@ -193,6 +222,7 @@ void TestMainWindow::convertBatchKeepsWindowResponsive()
     MainWindow window;
     window.show();
     window.selectInputs({directory.path()});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     auto *start = buttonWithText(window, QStringLiteral("Обработать"));
     QVERIFY(start);
     int ticks = 0;
@@ -228,6 +258,7 @@ void TestMainWindow::cancelAndCloseStopFurtherWork()
     MainWindow window;
     window.show();
     window.selectInputs({directory.path()});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     auto *start = buttonWithText(window, QStringLiteral("Обработать"));
     QVERIFY(start);
     start->click();
@@ -256,6 +287,7 @@ void TestMainWindow::largeSelectionsAreDeduplicatedAndBounded()
     MainWindow window;
     window.show();
     window.selectInputs(paths);
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     auto *path = window.findChild<QLineEdit *>();
     QVERIFY(path);
     QTRY_VERIFY(path->text().startsWith(QStringLiteral("Выбрано картинок: 50")));
@@ -276,6 +308,7 @@ void TestMainWindow::longErrorsUseScrollableDetails()
     MainWindow window;
     window.show();
     window.selectInputs({directory.path()});
+    QTRY_VERIFY(window.centralWidget()->isEnabled());
     QString summary, details;
     QTimer answer;
     connect(&answer, &QTimer::timeout, &window, [&] {

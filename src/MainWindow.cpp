@@ -26,7 +26,6 @@
 
 #include <atomic>
 #include <limits>
-#include <algorithm>
 
 namespace {
 
@@ -260,25 +259,20 @@ void MainWindow::selectInputs(const QStringList &paths)
             return;
         }
         if (selection.paths.isEmpty()) {
-            statusLabel_->setText(QStringLiteral(
+            const auto issue = QStringLiteral(
                 "Не подходит: %1\nНужна папка или картинки PNG, JPG, JPEG или WebP.")
                 .arg(statusLabel_->fontMetrics().elidedText(
-                    QDir::toNativeSeparators(first), Qt::ElideMiddle, qMax(240, width() - 180))));
+                    QDir::toNativeSeparators(first), Qt::ElideMiddle, qMax(240, width() - 180)));
+            statusLabel_->setText(selectedPaths_.isEmpty() ? issue
+                : issue + QStringLiteral(" Сохранён прежний выбор."));
             return;
         }
         (selection.folder ? folderModeButton_ : imageModeButton_)->setChecked(true);
         setSelection(selection.paths);
     };
-    // Small local selections are immediate. File status checks on a share
-    // or a large drag selection must not monopolize the GUI thread.
-    if (paths.size() > 16 || std::any_of(paths.cbegin(), paths.cend(), [](const QString &path) {
-            return QDir::fromNativeSeparators(path).startsWith(QStringLiteral("//"));
-        })) {
-        task_.start(QStringLiteral("Проверка выбранных файлов…"), classify, apply);
-    } else {
-        const std::atomic_bool running {false};
-        apply(classify(running, {}), false);
-    }
+    // Even a single drive-letter path can point to a slow mapped share.
+    // Keep fast checks silent and show a cancel button only if needed.
+    task_.start(QStringLiteral("Проверка выбранных файлов…"), classify, apply, 150);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)

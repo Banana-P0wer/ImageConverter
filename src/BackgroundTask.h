@@ -28,14 +28,14 @@ public:
     void cancel();
 
     template<class Work, class Finish>
-    void start(const QString &caption, Work work, Finish finish)
+    void start(const QString &caption, Work work, Finish finish, int delayMs = 0)
     {
         if (active()) {
             return;
         }
         auto token = std::make_shared<std::atomic_bool>(false);
         current_ = token;
-        begin(caption);
+        begin(caption, delayMs);
         pool_.start(QRunnable::create([this, token, work = std::move(work),
                                       finish = std::move(finish)]() mutable {
             try {
@@ -59,7 +59,7 @@ protected:
 
 private:
     using Token = std::shared_ptr<std::atomic_bool>;
-    void begin(const QString &caption);
+    void begin(const QString &caption, int delayMs);
     bool end(const Token &token);
     Report reporter(const Token &token);
     void fail(const Token &token, const QString &message);
