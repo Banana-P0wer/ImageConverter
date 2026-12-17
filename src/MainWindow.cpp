@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QScreen>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -103,20 +104,23 @@ void MainWindow::buildUi()
 {
     setWindowTitle(QStringLiteral("Конвертер изображений в JPG"));
     setAcceptDrops(true);
-    setMinimumSize(820, 220);
-    resize(980, 260);
+    const QSize available = screen()->availableGeometry().size() - QSize(20, 52);
+    const bool compact = available.width() < 820;
+    setMinimumSize(QSize(compact ? 510 : 820, compact ? 240 : 220).boundedTo(available));
+    resize(QSize(980, 260).boundedTo(available));
 
     auto *central = new QWidget(this);
     auto *root = new QVBoxLayout(central);
-    root->setContentsMargins(24, 22, 24, 20);
-    root->setSpacing(18);
+    const int margin = compact ? 12 : 22;
+    root->setContentsMargins(margin, margin, margin, margin);
+    root->setSpacing(compact ? 10 : 18);
 
     auto *topRow = new QHBoxLayout;
     folderModeButton_ = new QPushButton(QStringLiteral("ПАПКА"));
     imageModeButton_ = new QPushButton(QStringLiteral("КАРТИНКА"));
     for (QPushButton *button : {folderModeButton_, imageModeButton_}) {
         button->setCheckable(true);
-        button->setMinimumWidth(110);
+        button->setMinimumWidth(compact ? 86 : 110);
     }
     auto *modeGroup = new QButtonGroup(this);
     modeGroup->addButton(folderModeButton_);
@@ -137,15 +141,17 @@ void MainWindow::buildUi()
     topRow->addWidget(browseButton_);
     root->addLayout(topRow);
 
-    auto *optionsRow = new QHBoxLayout;
+    auto *optionsRow = new QBoxLayout(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    optionsRow->setSpacing(compact ? 5 : 24);
     resultsFolderCheck_ = new QCheckBox(
         QStringLiteral("Складывать JPEG в подпапку «%1»").arg(resultsFolderName));
     trashSourcesCheck_ = new QCheckBox(
         QStringLiteral("Отправлять исходники в Корзину после конвертации"));
     optionsRow->addWidget(resultsFolderCheck_);
-    optionsRow->addSpacing(24);
     optionsRow->addWidget(trashSourcesCheck_);
-    optionsRow->addStretch();
+    if (!compact) {
+        optionsRow->addStretch();
+    }
     root->addLayout(optionsRow);
 
     root->addStretch();
