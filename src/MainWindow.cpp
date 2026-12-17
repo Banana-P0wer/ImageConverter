@@ -424,12 +424,13 @@ void MainWindow::processImages()
             if (cancelled) {
                 summary.prepend(QStringLiteral("Обработка отменена.\n\n"));
             }
+            QStringList details;
             if (result.errors) {
-                summary += QStringLiteral("\n\nПервые ошибки:\n") + result.firstErrors.join(QLatin1Char('\n'));
+                details << QStringLiteral("Первые ошибки") << result.firstErrors;
             }
             if (result.warnings) {
-                summary += QStringLiteral("\n\nПредупреждения (%1):\n").arg(result.warnings)
-                    + result.firstWarnings.join(QLatin1Char('\n'));
+                summary += QStringLiteral("\nПредупреждений: %1").arg(result.warnings);
+                details << QStringLiteral("Предупреждения") << result.firstWarnings;
             }
             summary += result.trashed > 0
                 ? QStringLiteral("\n\nИсходники отправлены в Корзину: %1").arg(result.trashed)
@@ -439,6 +440,14 @@ void MainWindow::processImages()
                 cancelled ? QStringLiteral("Отменено") : QStringLiteral("Готово"),
                 summary, QMessageBox::Ok, this);
             box.setTextFormat(Qt::PlainText);
+            if (!details.isEmpty()) {
+                const auto text = details.join(QLatin1Char('\n'));
+                if (details.size() > 3 || text.size() > 180) {
+                    box.setDetailedText(text);
+                } else {
+                    box.setText(summary + QStringLiteral("\n\n") + text);
+                }
+            }
             auto *openButton = box.addButton(QStringLiteral("Открыть папку"), QMessageBox::ActionRole);
             box.exec();
             if (box.clickedButton() == openButton) {

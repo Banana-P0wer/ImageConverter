@@ -29,6 +29,7 @@ class TestMainWindow final : public QObject {
     Q_OBJECT
 
 private slots:
+    void longErrorsUseScrollableDetails();
     void startsInFolderModeWithProcessingDisabled();
     void clickingActiveModeKeepsSelection();
     void selectInputPicksModeFromPath();
@@ -260,6 +261,37 @@ void TestMainWindow::largeSelectionsAreDeduplicatedAndBounded()
     QTRY_VERIFY(path->text().startsWith(QStringLiteral("Выбрано картинок: 50")));
     QCOMPARE(path->toolTip().count('\n'), 12);
     QVERIFY(path->toolTip().endsWith(QStringLiteral("ещё 38")));
+}
+
+void TestMainWindow::longErrorsUseScrollableDetails()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString name(100, QChar(0x0444));
+    for (int i = 0; i < 30; ++i) {
+        QFile photo(directory.filePath(name + QStringLiteral("%1.png").arg(i)));
+        QVERIFY(photo.open(QIODevice::WriteOnly));
+        photo.write("incomplete");
+    }
+    MainWindow window;
+    window.show();
+    window.selectInputs({directory.path()});
+    QString summary, details;
+    QTimer answer;
+    connect(&answer, &QTimer::timeout, &window, [&] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            summary = box->text();
+            details = box->detailedText();
+            box->accept();
+        }
+    });
+    answer.start(5);
+    buttonWithText(window, QStringLiteral("Обработать"))->click();
+    QTRY_VERIFY(!summary.isEmpty());
+    QVERIFY2(summary.contains(QStringLiteral("30")), qPrintable(summary));
+    QVERIFY(summary.size() < 250);
+    QCOMPARE(details.count(name), 10);
+    QCOMPARE(QDir(directory.path()).entryList(QDir::Files | QDir::Hidden).size(), 30);
 }
 
 QTEST_MAIN(TestMainWindow)

@@ -16,6 +16,7 @@ BackgroundTask::BackgroundTask(QMainWindow *window) : QDialog(window), window_(w
     setMinimumWidth(390);
     auto *layout = new QVBoxLayout(this);
     label_ = new QLabel(this);
+    label_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     label_->setTextFormat(Qt::PlainText);
     label_->setWordWrap(true);
     label_->setMinimumHeight(label_->fontMetrics().height() * 3);
@@ -60,7 +61,12 @@ BackgroundTask::Report BackgroundTask::reporter(const Token &token)
             }
             progress_->setRange(0, total);
             progress_->setValue(value);
-            label_->setText(text);
+            QStringList lines = text.split(QLatin1Char('\n'));
+            for (auto &line : lines) {
+                line = label_->fontMetrics().elidedText(line, Qt::ElideMiddle,
+                                                        qMax(330, label_->width() - 8));
+            }
+            label_->setText(lines.join(QLatin1Char('\n')));
         }, Qt::QueuedConnection);
     };
 }
