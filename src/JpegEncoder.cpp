@@ -12,6 +12,16 @@
 #error Image Converter requires libjpeg-turbo with extended color spaces
 #endif
 
+void flattenRowOntoWhite(QRgb *pixels, int width)
+{
+    // Every premultiplied channel is at most alpha. Adding the missing
+    // white in all four bytes cannot carry into neighbouring channels.
+    for (int x = 0; x < width; ++x) {
+        const QRgb pixel = pixels[x];
+        pixels[x] = pixel + (255u - qAlpha(pixel)) * 0x01010101u;
+    }
+}
+
 namespace {
 
 // A PNG supplies one reusable decoded row. A still WebP already owns its
@@ -36,12 +46,7 @@ struct Scanlines {
             return nullptr;
         }
         if (png->hasAlpha()) {
-            auto *pixels = reinterpret_cast<QRgb *>(line);
-            for (int x = 0; x < image.width(); ++x) {
-                const QRgb pixel = pixels[x];
-                const int white = 255 - qAlpha(pixel);
-                pixels[x] = qRgb(qRed(pixel) + white, qGreen(pixel) + white, qBlue(pixel) + white);
-            }
+            flattenRowOntoWhite(reinterpret_cast<QRgb *>(line), image.width());
         }
         return line;
     }

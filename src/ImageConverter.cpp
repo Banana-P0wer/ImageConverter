@@ -202,12 +202,7 @@ bool flattenOntoWhite(QImage &image, const std::atomic_bool *cancelRequested)
         if (isCancelled(cancelRequested)) {
             return false;
         }
-        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
-        for (int x = 0; x < image.width(); ++x) {
-            const QRgb pixel = line[x];
-            const int background = 255 - qAlpha(pixel);
-            line[x] = qRgb(qRed(pixel) + background, qGreen(pixel) + background, qBlue(pixel) + background);
-        }
+        flattenRowOntoWhite(reinterpret_cast<QRgb *>(image.scanLine(y)), image.width());
     }
     return image.reinterpretAsFormat(QImage::Format_RGB32);
 }

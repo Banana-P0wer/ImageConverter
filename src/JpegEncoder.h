@@ -2,11 +2,14 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QImage>
 #include <atomic>
 
 class QIODevice;
-class QImage;
 class PngRows;
+
+// For ARGB32_Premultiplied rows only.
+void flattenRowOntoWhite(QRgb *pixels, int width);
 
 // The caller replaces the reserved 64 ASCII characters with the SHA-256
 // fingerprint of the complete source before committing the temporary file.
