@@ -13,9 +13,10 @@ find_package(Qt5 5.15 REQUIRED COMPONENTS Core Gui Widgets Test)
 add_library(converter_core
     src/AtomicOutput.cpp
     src/ImageConverter.cpp
+    src/RecycleBin.cpp
 )
 target_include_directories(converter_core PUBLIC src)
-target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui)
+target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui PRIVATE shell32 ole32 uuid)
 
 add_library(converter_ui
     src/MainWindow.cpp

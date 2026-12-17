@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FileStamp.h"
+
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -10,6 +12,7 @@ struct ConversionPlanItem {
     QString sourcePath;
     QString outputPath;
     qint64 sourceSize = 0;
+    FileStamp version {};
 };
 
 struct ConversionPlan {

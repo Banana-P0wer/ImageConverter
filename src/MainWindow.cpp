@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "ImageConverter.h"
+#include "RecycleBin.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -19,16 +20,12 @@
 #include <QMimeData>
 #include <QProgressDialog>
 #include <QPushButton>
-#include <QStorageInfo>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <atomic>
 #include <chrono>
 #include <future>
-
-#include <windows.h>
-#include <shellapi.h>
 
 namespace {
 
@@ -44,16 +41,6 @@ auto runInBackground(QProgressDialog &progress, std::atomic_bool &cancelRequeste
         cancelRequested = progress.wasCanceled();
     }
     return pending.get();
-}
-
-// QFile::moveToTrash deletes for good on drives without a Recycle Bin (network shares,
-// many USB sticks), so sources there are kept instead.
-bool hasRecycleBin(const QString &path)
-{
-    SHQUERYRBINFO info {};
-    info.cbSize = sizeof info;
-    const QString root = QDir::toNativeSeparators(QStorageInfo(path).rootPath());
-    return SUCCEEDED(SHQueryRecycleBinW(reinterpret_cast<LPCWSTR>(root.utf16()), &info));
 }
 
 QStringList draggedPaths(const QMimeData *mimeData)
@@ -350,14 +337,14 @@ void MainWindow::processImages()
                 warnings.append(QStringLiteral("%1 — %2")
                     .arg(QFileInfo(item.sourcePath).fileName(), result.warning));
             }
-            if (trashSources) {
-                if (!hasRecycleBin(item.sourcePath)) {
-                    warnings.append(QStringLiteral("%1 — исходник оставлен: на этом диске нет Корзины")
+            if (trashSources && !cancelRequested) {
+                if (!result.warning.isEmpty()) {
+                    warnings.append(QStringLiteral("%1 — анимированный исходник оставлен на месте")
                         .arg(QFileInfo(item.sourcePath).fileName()));
-                } else if (QFile::moveToTrash(item.sourcePath)) {
+                } else if (RecycleRequest {item, FileStamp::read(item.outputPath)}.recycle(cancelRequested)) {
                     ++trashed;
                 } else {
-                    errors.append(QStringLiteral("%1 — не удалось отправить в Корзину")
+                    warnings.append(QStringLiteral("%1 — не удалось безопасно отправить исходник в Корзину")
                         .arg(QFileInfo(item.sourcePath).fileName()));
                 }
             }

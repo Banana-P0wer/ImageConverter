@@ -1,4 +1,5 @@
 #include "ImageConverter.h"
+#include "RecycleBin.h"
 
 #include <QDir>
 #include <QFile>
@@ -27,6 +28,7 @@ private slots:
     void warnsWhenAnimationIsFlattened();
     void reportsReadErrorsInRussian();
     void rejectsImpossibleJpegBeforeDecoding();
+    void recyclingRequiresUnchangedSourceAndOutput();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -364,6 +366,38 @@ void TestImageConverter::rejectsImpossibleJpegBeforeDecoding()
     const auto wide = ImageConverter::convert(file.fileName(), output);
     QVERIFY(wide.error.contains(QStringLiteral("65 500")));
     QVERIFY(!QFileInfo::exists(output));
+}
+
+void TestImageConverter::recyclingRequiresUnchangedSourceAndOutput()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage source(12, 8, QImage::Format_RGB32);
+    source.fill(Qt::cyan);
+    const auto path = directory.filePath(QStringLiteral("source.png"));
+    QVERIFY(source.save(path));
+    const auto plan = ImageConverter::plan({path});
+    QCOMPARE(plan.items.size(), 1);
+    const auto &item = plan.items.first();
+    QVERIFY(ImageConverter::convert(path, item.outputPath).ok());
+    const RecycleRequest request {item, FileStamp::read(item.outputPath)};
+    QVERIFY(request.unchanged());
+    const std::atomic_bool cancelled {true};
+    QVERIFY(!request.recycle(cancelled));
+    QVERIFY(QFileInfo::exists(path));
+    QVERIFY(QFile::rename(path, directory.filePath(QStringLiteral("original.png"))));
+    QVERIFY(source.save(path));
+    QVERIFY(!request.unchanged());
+    const std::atomic_bool running {false};
+    QVERIFY(!request.recycle(running));
+    QVERIFY(QFileInfo::exists(path));
+    RecycleRequest current = request;
+    current.item.version = FileStamp::read(path);
+    QVERIFY(current.unchanged());
+    QVERIFY(QFile::rename(item.outputPath, directory.filePath(QStringLiteral("moved.jpg"))));
+    QVERIFY(!current.unchanged());
+    QVERIFY(!current.recycle(running));
+    QVERIFY(QFileInfo::exists(path));
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)
