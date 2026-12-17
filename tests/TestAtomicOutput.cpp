@@ -6,12 +6,17 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <barrier>
+#include <thread>
+#include <vector>
+
 class TestAtomicOutput final : public QObject {
     Q_OBJECT
 
 private slots:
     void cancellationPreservesOldFile();
     void cannotReplaceUnexpectedFile();
+    void simultaneousWritersPublishOnlyOnce();
     void publishesOnlyCompleteFile();
     void processDeathDiscardsPartialFile();
     void childWriter();
@@ -88,6 +93,39 @@ void TestAtomicOutput::publishesOnlyCompleteFile()
     QVERIFY2(file.commit(), qPrintable(file.errorString()));
     QCOMPARE(contents(target), QByteArray("complete"));
     QCOMPARE(files(folder).size(), 1);
+}
+
+void TestAtomicOutput::simultaneousWritersPublishOnlyOnce()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    constexpr int count = 6;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const QString path = directory.filePath(QString::number(attempt) + QStringLiteral(".jpg"));
+        std::barrier<> start(count);
+        std::atomic_int prepared {0};
+        std::atomic_int published {0};
+        std::vector<std::thread> writers;
+        for (int i = 0; i < count; ++i) {
+            writers.emplace_back([&, i] {
+                AtomicOutput output;
+                const bool ready = output.begin(path)
+                    && output.write(QByteArray(8192, char('A' + i))) == 8192;
+                if (ready) ++prepared;
+                start.arrive_and_wait();
+                if (ready && output.commit()) ++published;
+            });
+        }
+        for (auto &writer : writers) {
+            writer.join();
+        }
+        QCOMPARE(prepared.load(), count);
+        QCOMPARE(published.load(), 1);
+        const auto data = contents(path);
+        QCOMPARE(data.size(), 8192);
+        QCOMPARE(data, QByteArray(8192, data.front()));
+        QCOMPARE(files(directory).size(), attempt + 1);
+    }
 }
 
 void TestAtomicOutput::processDeathDiscardsPartialFile()
