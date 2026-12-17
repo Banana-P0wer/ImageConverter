@@ -29,6 +29,8 @@ private slots:
     void reportsReadErrorsInRussian();
     void rejectsImpossibleJpegBeforeDecoding();
     void recyclingRequiresUnchangedSourceAndOutput();
+    void changedSourceAndDamagedResultAreNotSkipped();
+    void repeatedSelectionsAndGapsDoNotDuplicateOutput();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -398,6 +400,62 @@ void TestImageConverter::recyclingRequiresUnchangedSourceAndOutput()
     QVERIFY(!current.unchanged());
     QVERIFY(!current.recycle(running));
     QVERIFY(QFileInfo::exists(path));
+}
+
+void TestImageConverter::changedSourceAndDamagedResultAreNotSkipped()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage source(12, 9, QImage::Format_RGB32);
+    source.fill(Qt::red);
+    const auto path = directory.filePath(QStringLiteral("фото  %1.png"));
+    QVERIFY(source.save(path));
+    const auto stamp = QFileInfo(path).lastModified();
+    auto plan = ImageConverter::plan({path});
+    QCOMPARE(plan.items.size(), 1);
+    const auto originalOutput = plan.items.first().outputPath;
+    QVERIFY(ImageConverter::convert(path, originalOutput).ok());
+    QCOMPARE(ImageConverter::plan({path}).alreadyConvertedCount, 1);
+
+    source.fill(Qt::blue);
+    QVERIFY(source.save(path));
+    QFile changed(path);
+    QVERIFY(changed.open(QIODevice::ReadWrite));
+    QVERIFY(changed.setFileTime(stamp, QFileDevice::FileModificationTime));
+    changed.close();
+    plan = ImageConverter::plan({path});
+    QCOMPARE(plan.items.size(), 1);
+    const QString next = plan.items.first().outputPath;
+    QVERIFY(next.endsWith(QStringLiteral("фото  %1_converted.jpg")));
+    QVERIFY(ImageConverter::convert(path, next).ok());
+    QVERIFY(QImage(originalOutput).pixelColor(5, 5).red() > 200);
+    QVERIFY(QImage(next).pixelColor(5, 5).blue() > 200);
+    QCOMPARE(ImageConverter::plan({path}).alreadyConvertedCount, 1);
+
+    QFile damaged(next);
+    QVERIFY(damaged.resize(damaged.size() - 3));
+    plan = ImageConverter::plan({path});
+    QCOMPARE(plan.items.size(), 1);
+    QVERIFY(plan.items.first().outputPath.endsWith(QStringLiteral("фото  %1_converted_2.jpg")));
+}
+
+void TestImageConverter::repeatedSelectionsAndGapsDoNotDuplicateOutput()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage source(16, 16, QImage::Format_RGB32);
+    source.fill(Qt::cyan);
+    const auto path = directory.filePath("photo.png");
+    const auto first = directory.filePath("photo.jpg");
+    QVERIFY(source.save(path));
+    QVERIFY(source.save(first));
+    const auto plan = ImageConverter::plan({path, path, path});
+    QCOMPARE(plan.items.size(), 1);
+    QVERIFY(ImageConverter::convert(path, plan.items.first().outputPath).ok());
+    QVERIFY(QFile::rename(first, directory.filePath("moved.jpg")));
+    const auto second = ImageConverter::plan({path});
+    QCOMPARE(second.alreadyConvertedCount, 1);
+    QVERIFY(second.items.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)

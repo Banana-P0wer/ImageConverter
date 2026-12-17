@@ -4,10 +4,15 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QHash>
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
+#include <QRegularExpression>
 #include <QSet>
+
+#include <windows.h>
+#include <bcrypt.h>
 
 namespace {
 
@@ -23,6 +28,7 @@ bool isJpegFormat(QByteArray format)
 
 // Marker written into every JPEG this program creates, so later runs recognise their own output.
 const QString convertedFromKey = QStringLiteral("ConvertedFrom");
+const QString digestKey = QStringLiteral("ConvertedSHA256");
 
 bool isCancelled(const std::atomic_bool *cancelRequested)
 {
@@ -45,11 +51,73 @@ QString readErrorText(QImageReader::ImageReaderError error)
     }
 }
 
-QString convertedFrom(const QString &jpegPath)
+// Hash the name too: different inputs with identical bytes can legitimately
+// share a base name (for instance a PNG misnamed .webp).
+QString fingerprint(const QFileInfo &source, const std::atomic_bool *cancel)
 {
-    QImageReader reader(jpegPath);
+    QFile file(source.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    // Use the system SHA-256 implementation with CPU acceleration. Keep
+    // memory bounded and allow cancellation even on a large network file.
+    struct Digest {
+        BCRYPT_ALG_HANDLE algorithm = nullptr;
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        ~Digest() {
+            if (hash) BCryptDestroyHash(hash);
+            if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+        }
+    } state;
+    QByteArray name = source.fileName().toCaseFolded().toUtf8();
+    name.append('\0');
+    if (BCryptOpenAlgorithmProvider(&state.algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0
+        || BCryptCreateHash(state.algorithm, &state.hash, nullptr, 0, nullptr, 0, 0) < 0
+        || BCryptHashData(state.hash, reinterpret_cast<PUCHAR>(name.data()), name.size(), 0) < 0) {
+        return {};
+    }
+    QByteArray buffer(128 * 1024, Qt::Uninitialized);
+    while (!file.atEnd()) {
+        if (isCancelled(cancel)) {
+            return {};
+        }
+        const qint64 count = file.read(buffer.data(), buffer.size());
+        if (count <= 0
+            || BCryptHashData(state.hash, reinterpret_cast<PUCHAR>(buffer.data()), count, 0) < 0) {
+            return {};
+        }
+    }
+    QByteArray hash(32, Qt::Uninitialized);
+    if (BCryptFinishHash(state.hash, reinterpret_cast<PUCHAR>(hash.data()), hash.size(), 0) < 0) {
+        return {};
+    }
+    return QString::fromLatin1(hash.toHex());
+}
+
+bool isPreviousOutput(const QString &path, const QFileInfo &source, QString &digest,
+                      const std::atomic_bool *cancel)
+{
+    // Do not mistake a truncated JPEG containing only the marker for a result.
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() < 4 || !file.seek(file.size() - 2)
+        || file.read(2) != QByteArray("\xff\xd9", 2) || !file.seek(0)) {
+        return false;
+    }
+    QImageReader reader(&file);
     reader.setDecideFormatFromContent(true);
-    return reader.text(convertedFromKey);
+    if (!isJpegFormat(reader.format()) || reader.size().isEmpty()) {
+        return false;
+    }
+    const QString previous = reader.text(digestKey);
+    if (!previous.isEmpty()) {
+        if (digest.isEmpty()) {
+            digest = fingerprint(source, cancel);
+        }
+        return previous == digest;
+    }
+    // Older versions saved only a filename. Do not ignore a newer source.
+    return reader.text(convertedFromKey).compare(source.fileName(), Qt::CaseInsensitive) == 0
+        && source.lastModified() <= QFileInfo(file).lastModified();
 }
 
 // Composites premultiplied pixels over white in place and relabels the buffer as opaque RGB32.
@@ -85,29 +153,53 @@ QString outputDirectoryFor(const QFileInfo &sourceInfo, const OutputLocation &lo
     return QDir::cleanPath(root.filePath(results + QLatin1Char('/') + relative));
 }
 
-// Returns an empty string when an earlier run already converted this source.
-QString outputPathFor(const QFileInfo &sourceInfo, const QString &outputDirectory, QSet<QString> &reserved)
+// A deleted lower-numbered output must not hide an existing _converted_3.jpg.
+// Index only conflict names once per directory, without decoding other photos.
+using ConflictIndex = QHash<QString, QMultiHash<QString, QString>>;
+
+QString outputPathFor(const QFileInfo &sourceInfo, const QString &outputDirectory,
+                      QSet<QString> &reserved, ConflictIndex &index, const std::atomic_bool *cancel)
 {
     const QDir directory(outputDirectory);
-    const QString baseName = sourceInfo.completeBaseName();
-
-    for (int attempt = 0;; ++attempt) {
-        const QString candidate = directory.absoluteFilePath(
-            attempt == 0 ? baseName + QStringLiteral(".jpg")
-            : attempt == 1 ? baseName + QStringLiteral("_converted.jpg")
-            : QStringLiteral("%1_converted_%2.jpg").arg(baseName).arg(attempt));
-        if (QFileInfo::exists(candidate)) {
-            if (convertedFrom(candidate).compare(sourceInfo.fileName(), Qt::CaseInsensitive) == 0) {
-                return {};
-            }
-            continue;
-        }
-        if (reserved.contains(candidate.toCaseFolded())) {
-            continue;
-        }
-        reserved.insert(candidate.toCaseFolded());
-        return candidate;
+    const QString base = sourceInfo.completeBaseName();
+    const QString first = directory.absoluteFilePath(base + QStringLiteral(".jpg"));
+    QString digest;
+    if (QFileInfo::exists(first) && isPreviousOutput(first, sourceInfo, digest, cancel)) {
+        return {};
     }
+    const QString key = outputDirectory.toCaseFolded();
+    if (!index.contains(key)) {
+        auto &names = index[key];
+        static const QRegularExpression suffix(QStringLiteral(R"(_converted(?:_\d+)?\.jpg$)"),
+                                               QRegularExpression::CaseInsensitiveOption);
+        QDirIterator entries(outputDirectory, {QStringLiteral("*_converted*.jpg")},
+                             QDir::Files | QDir::NoSymLinks);
+        while (!isCancelled(cancel) && entries.hasNext()) {
+            const QString path = entries.next();
+            const QString name = entries.fileName();
+            const auto match = suffix.match(name);
+            if (match.hasMatch()) {
+                names.insert(name.left(match.capturedStart()).toCaseFolded(), path);
+            }
+        }
+    }
+    const auto conflicts = index[key].values(base.toCaseFolded());
+    for (const QString &path : conflicts) {
+        if (isCancelled(cancel) || isPreviousOutput(path, sourceInfo, digest, cancel)) {
+            return {};
+        }
+    }
+    for (int attempt = 0; !isCancelled(cancel); ++attempt) {
+        const QString candidate = attempt == 0 ? first : directory.absoluteFilePath(
+            base + (attempt == 1 ? QStringLiteral("_converted.jpg")
+                                 : QStringLiteral("_converted_%1.jpg").arg(attempt)));
+        const QString folded = candidate.toCaseFolded();
+        if (!reserved.contains(folded) && !QFileInfo::exists(candidate)) {
+            reserved.insert(folded);
+            return candidate;
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -163,6 +255,8 @@ ConversionPlan ImageConverter::plan(
 {
     ConversionPlan result;
     QSet<QString> reserved;
+    QSet<QString> seen;
+    ConflictIndex index;
     for (const QString &sourcePath : sourcePaths) {
         if (isCancelled(cancelRequested)) {
             return {};
@@ -175,6 +269,11 @@ ConversionPlan ImageConverter::plan(
             break;
         }
         const QFileInfo sourceInfo(sourcePath);
+        const QString identity = sourceInfo.absoluteFilePath().toCaseFolded();
+        if (seen.contains(identity)) {
+            continue;
+        }
+        seen.insert(identity);
         if (!sourceInfo.isFile() || !sourceInfo.isReadable()) {
             result.addError(
                 QStringLiteral("%1 — файл недоступен").arg(sourceInfo.fileName()));
@@ -202,7 +301,10 @@ ConversionPlan ImageConverter::plan(
             }
         }
 
-        const QString outputPath = outputPathFor(sourceInfo, outputDirectory, reserved);
+        const QString outputPath = outputPathFor(sourceInfo, outputDirectory, reserved, index, cancelRequested);
+        if (isCancelled(cancelRequested)) {
+            break;
+        }
         if (outputPath.isEmpty()) {
             ++result.alreadyConvertedCount;
             continue;
@@ -223,6 +325,8 @@ ConversionResult ImageConverter::convert(
         return cancelledResult;
     }
 
+    const QFileInfo input(sourcePath);
+    const FileStamp version = FileStamp::read(sourcePath);
     QImageReader reader(sourcePath);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
@@ -270,6 +374,11 @@ ConversionResult ImageConverter::convert(
     if (isCancelled(cancelRequested)) {
         return cancelledResult;
     }
+    const QString digest = fingerprint(input, cancelRequested);
+    if (digest.isEmpty()) {
+        return isCancelled(cancelRequested) ? cancelledResult
+            : ConversionResult {QStringLiteral("Не удалось проверить исходный файл")};
+    }
     if (!QDir().mkpath(QFileInfo(outputPath).absolutePath())) {
         return {QStringLiteral("Не удалось создать папку для результата")};
     }
@@ -282,10 +391,14 @@ ConversionResult ImageConverter::convert(
     writer.setQuality(95);
     // Optimized coding keeps a second full copy of the image inside libjpeg; skip it for huge images.
     writer.setOptimizedWrite(static_cast<qint64>(source.width()) * source.height() <= maximumOptimizedPixels);
-    writer.setText(convertedFromKey, QFileInfo(sourcePath).fileName());
+    writer.setText(convertedFromKey, input.fileName());
+    writer.setText(digestKey, digest);
     if (!writer.write(source)) {
         return isCancelled(cancelRequested) ? cancelledResult
             : ConversionResult {QStringLiteral("Не удалось записать JPEG. %1").arg(output.errorString())};
+    }
+    if (version.valid && !version.matches(sourcePath)) {
+        return {QStringLiteral("Исходник изменился во время обработки")};
     }
     // Never replace a file that arrived between planning and saving.
     if (!output.commit(QFileInfo(sourcePath).lastModified())) {

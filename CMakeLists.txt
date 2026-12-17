@@ -16,7 +16,7 @@ add_library(converter_core
     src/RecycleBin.cpp
 )
 target_include_directories(converter_core PUBLIC src)
-target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui PRIVATE shell32 ole32 uuid)
+target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui PRIVATE shell32 ole32 uuid bcrypt)
 
 add_library(converter_ui
     src/BackgroundTask.cpp
