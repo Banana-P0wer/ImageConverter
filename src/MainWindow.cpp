@@ -397,7 +397,7 @@ void MainWindow::processImages()
                     summary.addWarning(name, result.warning + (recycle
                         ? QStringLiteral(". Исходник оставлен на месте") : QString()));
                 } else if (recycle && !cancel.load()) {
-                    const RecycleRequest request {item, FileStamp::read(item.outputPath)};
+                    const RecycleRequest request {item, result.published};
                     if (request.recycle(cancel)) {
                         ++summary.trashed;
                     } else if (!cancel.load()) {

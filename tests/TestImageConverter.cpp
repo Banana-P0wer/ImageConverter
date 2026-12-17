@@ -26,6 +26,7 @@ private slots:
     void keepsSourceModificationTime();
     void writesIntoResultsFolder();
     void warnsWhenAnimationIsFlattened();
+    void animatedPngNeverLooksLikeAStill();
     void reportsReadErrorsInRussian();
     void rejectsImpossibleJpegBeforeDecoding();
     void detectsTruncatedCameraJpeg();
@@ -208,6 +209,24 @@ void TestImageConverter::cancelledConversionLeavesNoOutput()
     const ConversionResult result = ImageConverter::convert(pngPath, outputPath, &cancelRequested);
     QVERIFY(!result.ok());
     QVERIFY(!QFileInfo::exists(outputPath));
+}
+
+void TestImageConverter::animatedPngNeverLooksLikeAStill()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    // Two 4x4 frames, red then blue. Qt 5 only exposes the default frame.
+    const auto png = QByteArray::fromBase64(
+        "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAAE"
+        "AAAABAAAAAAAAAAAAAEABQAAXC5E3AAAABBJREFUeJxj+M/AAEcMxHEArpMP8dBfI54AAAAaZmNUTAAAAAEAAAAEAAAA"
+        "BAAAAAAAAAAAAAEABQAAx12uCAAAABRmZEFUAAAAAnicY2Bg+I+EiOIAAI6zD/HRsaGzAAAAAElFTkSuQmCC");
+    QFile input(directory.filePath(QStringLiteral("animated.png")));
+    QVERIFY(input.open(QIODevice::WriteOnly));
+    QCOMPARE(input.write(png), qint64(png.size()));
+    input.close();
+    const auto result = ImageConverter::convert(input.fileName(), directory.filePath("frame.jpg"));
+    QVERIFY2(result.ok(), qPrintable(result.error));
+    QVERIFY(result.warning.contains(QStringLiteral("анимация")));
 }
 
 void TestImageConverter::warnsWhenAnimationIsFlattened()
@@ -411,8 +430,10 @@ void TestImageConverter::recyclingRequiresUnchangedSourceAndOutput()
     const auto plan = ImageConverter::plan({path});
     QCOMPARE(plan.items.size(), 1);
     const auto &item = plan.items.first();
-    QVERIFY(ImageConverter::convert(path, item.outputPath).ok());
-    const RecycleRequest request {item, FileStamp::read(item.outputPath)};
+    const auto result = ImageConverter::convert(path, item.outputPath);
+    QVERIFY(result.ok());
+    QVERIFY(result.published.matches(item.outputPath));
+    const RecycleRequest request {item, result.published};
     QVERIFY(request.unchanged());
     const std::atomic_bool cancelled {true};
     QVERIFY(!request.recycle(cancelled));

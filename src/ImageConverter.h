@@ -43,6 +43,7 @@ struct OutputLocation {
 struct ConversionResult {
     QString error;
     QString warning {};
+    FileStamp published {};
 
     [[nodiscard]] bool ok() const { return error.isEmpty(); }
 };

@@ -14,6 +14,7 @@ public:
 
     [[nodiscard]] Status prepare();
     [[nodiscard]] bool isJpeg() const { return jpeg_; }
+    [[nodiscard]] bool animatedPng() const { return animatedPng_; }
     [[nodiscard]] bool cancelled() const { return cancel_ && cancel_->load(std::memory_order_relaxed); }
 
 protected:
@@ -21,7 +22,9 @@ protected:
 
 private:
     bool jpegHasEndMarker();
+    bool hasAnimationControl();
 
     const std::atomic_bool *cancel_;
     bool jpeg_ = false;
+    bool animatedPng_ = false;
 };

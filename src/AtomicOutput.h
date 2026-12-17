@@ -5,6 +5,8 @@
 
 #include <atomic>
 
+struct FileStamp;
+
 // A Windows file staged in the destination directory. While the encoder writes,
 // Windows owns cleanup even if the process is killed without running destructors.
 class AtomicOutput final : public QIODevice {
@@ -13,7 +15,7 @@ public:
     ~AtomicOutput() override;
 
     [[nodiscard]] bool begin(const QString &destination);
-    [[nodiscard]] bool commit(const QDateTime &modified = {});
+    [[nodiscard]] bool commit(const QDateTime &modified = {}, FileStamp *published = nullptr);
     bool isSequential() const override { return true; }
 
 protected:

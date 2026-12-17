@@ -391,7 +391,7 @@ ConversionResult ImageConverter::convert(
         return {QStringLiteral("Для JPEG допустимо не более 65 500 пикселей по стороне")};
     }
 
-    const bool animated = reader.supportsAnimation() && reader.imageCount() > 1;
+    const bool animated = file.animatedPng() || (reader.supportsAnimation() && reader.imageCount() > 1);
     if (isCancelled(cancelRequested)) {
         return cancelledResult;
     }
@@ -450,8 +450,9 @@ ConversionResult ImageConverter::convert(
         return {QStringLiteral("Исходник изменился во время обработки")};
     }
     // Never replace a file that arrived between planning and saving.
-    if (!output.commit(QFileInfo(sourcePath).lastModified())) {
+    FileStamp published;
+    if (!output.commit(QFileInfo(sourcePath).lastModified(), &published)) {
         return {output.errorString()};
     }
-    return {{}, animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString()};
+    return {{}, animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString(), published};
 }

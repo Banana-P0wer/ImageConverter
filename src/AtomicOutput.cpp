@@ -32,20 +32,10 @@ bool markForDeletion(HANDLE file, bool pending)
     return SetFileInformationByHandle(file, FileDispositionInfo, &info, sizeof info);
 }
 
-} // namespace
-
-FileStamp FileStamp::read(const QString &path)
+FileStamp fileStamp(HANDLE handle)
 {
-    const QString native = nativePath(QFileInfo(path).absoluteFilePath());
-    HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) {
-        return {};
-    }
     BY_HANDLE_FILE_INFORMATION info {};
     const BOOL success = GetFileInformationByHandle(handle, &info);
-    CloseHandle(handle);
     if (!success || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
         return {};
     }
@@ -58,6 +48,22 @@ FileStamp FileStamp::read(const QString &path)
         number(info.nFileSizeHigh, info.nFileSizeLow),
         true
     };
+}
+
+} // namespace
+
+FileStamp FileStamp::read(const QString &path)
+{
+    const QString native = nativePath(QFileInfo(path).absoluteFilePath());
+    HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return {};
+    }
+    const auto result = fileStamp(handle);
+    CloseHandle(handle);
+    return result;
 }
 
 bool FileStamp::matches(const QString &path) const
@@ -151,7 +157,7 @@ qint64 AtomicOutput::writeData(const char *data, qint64 size)
     return written;
 }
 
-bool AtomicOutput::commit(const QDateTime &modified)
+bool AtomicOutput::commit(const QDateTime &modified, FileStamp *published)
 {
     if (!handle_ || failed_ || cancelled()) {
         return false;
@@ -188,6 +194,11 @@ bool AtomicOutput::commit(const QDateTime &modified)
         const DWORD error = GetLastError();
         markForDeletion(handle_, true);
         return systemError(error);
+    }
+    if (published) {
+        // Still exclusive. Reading the path after close could identify a
+        // different file which another program put there in the meantime.
+        *published = fileStamp(handle_);
     }
     CloseHandle(handle_);
     handle_ = nullptr;

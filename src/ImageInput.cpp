@@ -29,10 +29,32 @@ ImageInput::Status ImageInput::prepare()
         && 8 + qint64(qFromLittleEndian<quint32>(header.constData() + 4)) > size()) {
         return Status::Incomplete;
     }
+    if (header.startsWith("\x89PNG\r\n\x1a\n")) {
+        animatedPng_ = hasAnimationControl();
+    }
     if (cancelled()) {
         return Status::Cancelled;
     }
     return pos() == 0 || seek(0) ? Status::Ready : Status::Unreadable;
+}
+
+bool ImageInput::hasAnimationControl()
+{
+    // The PNG decoder in Qt 5 also reads APNG but presents it as a still.
+    // The animation control chunk, if present, must precede the first IDAT.
+    qint64 offset = 8;
+    const qint64 length = size();
+    while (!cancelled() && offset <= length - 12 && seek(offset)) {
+        const auto chunk = read(8);
+        if (chunk.size() != 8 || chunk.endsWith("IDAT") || chunk.endsWith("IEND")) {
+            return false;
+        }
+        if (chunk.endsWith("acTL")) {
+            return true;
+        }
+        offset += 12 + qint64(qFromBigEndian<quint32>(chunk.constData()));
+    }
+    return false;
 }
 
 bool ImageInput::jpegHasEndMarker()
