@@ -17,6 +17,7 @@ add_library(converter_core
     src/ImageInput.cpp
     src/PngRows.cpp
     src/JpegEncoder.cpp
+    src/JpegRows.cpp
     src/ImageConverter.cpp
     src/RecycleBin.cpp
 )

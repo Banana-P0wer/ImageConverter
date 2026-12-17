@@ -37,6 +37,8 @@ private slots:
     void detectsTruncatedCameraJpeg();
     void recyclingRequiresUnchangedSourceAndOutput();
     void changedSourceAndDamagedResultAreNotSkipped();
+    void previousOutputWithPrematureEndMarkerIsNotTrusted();
+    void mislabeledJpegCannotPublishRecoveredPixels();
     void sourceMarkerMatchesIndependentDigest();
     void largePngPreservesPixelsAndFingerprint();
     void largePngMissingEndCannotPublish();
@@ -626,6 +628,65 @@ void TestImageConverter::changedSourceAndDamagedResultAreNotSkipped()
     plan = ImageConverter::plan({path});
     QCOMPARE(plan.items.size(), 1);
     QVERIFY(plan.items.first().outputPath.endsWith(QStringLiteral("фото  %1_converted_2.jpg")));
+}
+
+void TestImageConverter::previousOutputWithPrematureEndMarkerIsNotTrusted()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(1024, 512, QImage::Format_RGB32);
+    QRandomGenerator random(41);
+    for (int y = 0; y < photo.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(photo.scanLine(y));
+        for (int x = 0; x < photo.width(); ++x) {
+            line[x] = random.generate() | 0xff000000u;
+        }
+    }
+    const auto path = directory.filePath("photo.png");
+    const auto output = directory.filePath("photo.jpg");
+    QVERIFY(photo.save(path));
+    QVERIFY(ImageConverter::convert(path, output).ok());
+    QCOMPARE(ImageConverter::plan({path}).alreadyConvertedCount, 1);
+    QFile damaged(output);
+    QVERIFY(damaged.open(QIODevice::ReadWrite));
+    QVERIFY(damaged.resize(damaged.size() / 2));
+    QVERIFY(damaged.seek(damaged.size()));
+    QCOMPARE(damaged.write(QByteArray::fromHex("ffd9")), qint64(2));
+    damaged.close();
+    const auto plan = ImageConverter::plan({path});
+    QCOMPARE(plan.alreadyConvertedCount, 0);
+    QCOMPARE(plan.items.size(), 1);
+    QVERIFY(plan.items.first().outputPath.endsWith("photo_converted.jpg"));
+}
+
+void TestImageConverter::mislabeledJpegCannotPublishRecoveredPixels()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(1024, 512, QImage::Format_RGB32);
+    QRandomGenerator random(41);
+    for (int y = 0; y < photo.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(photo.scanLine(y));
+        for (int x = 0; x < photo.width(); ++x) {
+            line[x] = random.generate() | 0xff000000u;
+        }
+    }
+    const auto source = directory.filePath("renamed.png");
+    const auto result = directory.filePath("converted.jpg");
+    QVERIFY(photo.save(source, "jpg", 95));
+    QVERIFY(ImageConverter::convert(source, result).ok());
+    QCOMPARE(QImage(result).size(), photo.size());
+    QFile input(source);
+    QVERIFY(input.open(QIODevice::ReadWrite));
+    QVERIFY(input.resize(input.size() / 2));
+    QVERIFY(input.seek(input.size()));
+    QCOMPARE(input.write(QByteArray::fromHex("ffd9")), qint64(2));
+    input.close();
+    const auto damaged = directory.filePath("damaged.jpg");
+    const auto conversion = ImageConverter::convert(source, damaged);
+    QVERIFY(!conversion.ok());
+    QVERIFY(!conversion.published.valid);
+    QVERIFY(!QFileInfo::exists(damaged));
 }
 
 void TestImageConverter::repeatedSelectionsAndGapsDoNotDuplicateOutput()

@@ -3,6 +3,7 @@
 #include "ImageInput.h"
 #include "OutputName.h"
 #include "JpegEncoder.h"
+#include "JpegRows.h"
 #include "PngRows.h"
 
 #include <QDir>
@@ -152,7 +153,11 @@ bool isPreviousOutput(const QString &path, const QFileInfo &source, QString &dig
     }
     QImageReader reader(&file);
     reader.setDecideFormatFromContent(true);
-    if (!isJpegFormat(reader.format()) || reader.size().isEmpty()) {
+    if (!isJpegFormat(reader.format())) {
+        return false;
+    }
+    const auto size = reader.size();
+    if (size.isEmpty() || qint64(size.width()) * size.height() > maximumInputPixels) {
         return false;
     }
     const QString previous = reader.text(digestKey);
@@ -163,11 +168,12 @@ bool isPreviousOutput(const QString &path, const QFileInfo &source, QString &dig
                 digest = HashedInput(input, cancel).finish();
             }
         }
-        return previous == digest;
+        return previous == digest && completeJpeg(file, size, cancel);
     }
     // Older versions saved only a filename. Do not ignore a newer source.
     return reader.text(convertedFromKey).compare(source.fileName(), Qt::CaseInsensitive) == 0
-        && source.lastModified() <= QFileInfo(file).lastModified();
+        && source.lastModified() <= QFileInfo(file).lastModified()
+        && completeJpeg(file, size, cancel);
 }
 
 // Composites premultiplied pixels over white in place and relabels the buffer as opaque RGB32.
@@ -517,6 +523,15 @@ ConversionResult ImageConverter::convert(
     }
 
     const bool animated = file.animatedPng() || (reader.supportsAnimation() && reader.imageCount() > 1);
+    if (file.isJpeg()) {
+        // A JPEG with a misleading extension can reach the converter. Never
+        // recycle it on the basis of an image recovered with missing rows.
+        const auto position = file.pos();
+        if (!completeJpeg(file, encodedSize, cancelRequested) || !file.seek(position)) {
+            return isCancelled(cancelRequested) ? cancelledResult
+                : ConversionResult {QStringLiteral("JPEG повреждён или записан не полностью")};
+        }
+    }
     if (isCancelled(cancelRequested)) {
         return cancelledResult;
     }
