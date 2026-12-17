@@ -7,7 +7,9 @@
 #include <jpeglib.h>
 #include <jerror.h>
 
-struct JpegRows::Decoder {
+namespace {
+
+struct Decoder {
     jpeg_decompress_struct jpeg {};
     jpeg_error_mgr errors {};
     jpeg_source_mgr source {};
@@ -77,19 +79,11 @@ struct JpegRows::Decoder {
     }
 };
 
-JpegRows::JpegRows(QIODevice &input, const std::atomic_bool *cancel)
-    : decoder_(std::make_unique<Decoder>(input, cancel))
+bool verifyScans(Decoder &d, QSize expected)
 {
-}
-
-JpegRows::~JpegRows() = default;
-
-JpegRows::Status JpegRows::begin(QSize expected, int denominator)
-{
-    auto &d = *decoder_;
     auto &jpeg = d.jpeg;
     if (jpeg.mem || d.cancelled() || expected.isEmpty() || !d.input.seek(0)) {
-        return Status::Invalid;
+        return false;
     }
     jpeg.err = jpeg_std_error(&d.errors);
     jpeg.client_data = &d;
@@ -97,7 +91,7 @@ JpegRows::Status JpegRows::begin(QSize expected, int denominator)
     d.errors.emit_message = Decoder::message;
     // Codec state belongs to Decoder, outside the local recovery frame.
     if (setjmp(d.recovery)) {
-        return Status::Invalid;
+        return false;
     }
     jpeg_create_decompress(&jpeg);
     d.source.init_source = [](j_decompress_ptr) {};
@@ -109,56 +103,37 @@ JpegRows::Status JpegRows::begin(QSize expected, int denominator)
     if (jpeg_read_header(&jpeg, TRUE) != JPEG_HEADER_OK
         || jpeg.image_width != JDIMENSION(expected.width())
         || jpeg.image_height != JDIMENSION(expected.height())) {
-        return Status::Invalid;
+        return false;
     }
     const bool cmyk = jpeg.jpeg_color_space == JCS_CMYK || jpeg.jpeg_color_space == JCS_YCCK;
     if (jpeg.data_precision != 8
         || (jpeg.jpeg_color_space != JCS_RGB && jpeg.jpeg_color_space != JCS_YCbCr
             && jpeg.jpeg_color_space != JCS_GRAYSCALE && !cmyk)) {
-        return Status::Unsupported;
+        return false;
     }
     jpeg.out_color_space = cmyk ? JCS_CMYK : JCS_EXT_BGRA;
     jpeg.scale_num = 1;
-    jpeg.scale_denom = denominator;
+    jpeg.scale_denom = 8;
     if (!jpeg_start_decompress(&jpeg) || jpeg.output_components != 4
         || jpeg.output_width > jpeg.image_width || jpeg.output_height > jpeg.image_height) {
-        return Status::Invalid;
-    }
-    size_ = QSize(int(jpeg.output_width), int(jpeg.output_height));
-    return Status::Ready;
-}
-
-bool JpegRows::read(QRgb *row)
-{
-    auto &d = *decoder_;
-    auto &jpeg = d.jpeg;
-    if (!row || d.cancelled() || size_.isEmpty() || jpeg.output_scanline >= jpeg.output_height) {
         return false;
     }
-    if (setjmp(d.recovery)) {
-        return false;
-    }
-    JSAMPROW scanline = reinterpret_cast<JSAMPROW>(row);
-    if (jpeg_read_scanlines(&jpeg, &scanline, 1) != 1) {
-        return false;
-    }
-    return jpeg.output_scanline != jpeg.output_height || jpeg_finish_decompress(&jpeg);
-}
-
-bool completeJpeg(QIODevice &input, QSize expected, const std::atomic_bool *cancel)
-{
-    JpegRows rows(input, cancel);
-    if (rows.begin(expected, 8) != JpegRows::Status::Ready) {
-        return false;
-    }
-    QImage line(rows.size().width(), 1, QImage::Format_RGB32);
-    if (line.isNull()) {
-        return false;
-    }
-    for (int i = 0; i < rows.size().height(); ++i) {
-        if (!rows.read(reinterpret_cast<QRgb *>(line.bits()))) {
+    // Only one reduced scanline is needed. The codec's image pool also
+    // releases it on the recovery path if a later scan is truncated.
+    JSAMPARRAY row = jpeg.mem->alloc_sarray(reinterpret_cast<j_common_ptr>(&jpeg),
+                                           JPOOL_IMAGE, jpeg.output_width * 4, 1);
+    while (jpeg.output_scanline < jpeg.output_height) {
+        if (d.cancelled() || jpeg_read_scanlines(&jpeg, row, 1) != 1) {
             return false;
         }
     }
-    return true;
+    return jpeg_finish_decompress(&jpeg);
+}
+
+} // namespace
+
+bool completeJpeg(QIODevice &input, QSize expected, const std::atomic_bool *cancel)
+{
+    Decoder decoder(input, cancel);
+    return verifyScans(decoder, expected);
 }
