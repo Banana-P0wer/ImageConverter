@@ -19,6 +19,7 @@ class TestImageConverter final : public QObject {
     Q_OBJECT
 
 private slots:
+    void deepAndGrayPngRowsMatchQt();
     void incrementalWebpPreservesTransparencyAndRejectsShortReads();
     void convertsPngToRealJpegWithoutResizing();
     void detectsContentInsteadOfTrustingExtension();
@@ -52,6 +53,44 @@ private slots:
     void ignoresOnlyRootResultsAndRejectsEscapingPaths();
     void groupedOutputDoesNotFollowJunctions();
 };
+
+void TestImageConverter::deepAndGrayPngRowsMatchQt()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(1303, 781, QImage::Format_RGBA64);
+    for (int y = 0; y < photo.height(); ++y) {
+        auto *row = reinterpret_cast<QRgba64 *>(photo.scanLine(y));
+        for (int x = 0; x < photo.width(); ++x) {
+            row[x] = QRgba64::fromRgba64(quint16(x * 91 + y * 7), quint16(y * 103 + x * 4),
+                                         quint16(x * 11 + y * 17), quint16(x * 61 + y * 21));
+        }
+    }
+    for (const auto format : {QImage::Format_RGBA64, QImage::Format_RGBX64,
+                              QImage::Format_Grayscale16, QImage::Format_Grayscale8}) {
+        const auto path = directory.filePath(QString::number(format) + ".png");
+        QVERIFY(photo.convertToFormat(format).save(path));
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QVERIFY(PngRows::supported(input.peek(62)));
+        PngRows rows;
+        QVERIFY(rows.begin(input, photo.size()));
+        QCOMPARE(rows.hasAlpha(), format == QImage::Format_RGBA64);
+        QCOMPARE(rows.grayscale8(), format == QImage::Format_Grayscale8);
+        const auto decoded = rows.grayscale8() ? QImage::Format_Grayscale8
+            : rows.hasAlpha() ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32;
+        const auto reference = QImage(path).convertToFormat(decoded);
+        QCOMPARE(reference.size(), photo.size());
+        QImage line(photo.width(), 1, QImage::Format_RGB32);
+        const auto count = photo.width() * reference.depth() / 8;
+        for (int y = 0; y < photo.height(); ++y) {
+            QVERIFY(rows.read(reinterpret_cast<QRgb *>(line.bits())));
+            QCOMPARE(QByteArray::fromRawData(reinterpret_cast<const char *>(line.constBits()), count),
+                     QByteArray::fromRawData(reinterpret_cast<const char *>(reference.constScanLine(y)), count));
+        }
+        QVERIFY(!rows.read(reinterpret_cast<QRgb *>(line.bits())));
+    }
+}
 
 void TestImageConverter::incrementalWebpPreservesTransparencyAndRejectsShortReads()
 {

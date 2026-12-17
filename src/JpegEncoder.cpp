@@ -84,9 +84,9 @@ struct Encoder {
         jpeg.dest = &destination;
         jpeg.image_width = source.size().width();
         jpeg.image_height = source.size().height();
-        jpeg.input_components = 4;
+        jpeg.input_components = source.grayscale8() ? 1 : 4;
         // RGB32 in little-endian Windows memory is B, G, R, unused.
-        jpeg.in_color_space = JCS_EXT_BGRX;
+        jpeg.in_color_space = source.grayscale8() ? JCS_GRAYSCALE : JCS_EXT_BGRX;
         jpeg_set_defaults(&jpeg);
         jpeg_set_quality(&jpeg, 95, TRUE);
         jpeg.optimize_coding = optimize;
