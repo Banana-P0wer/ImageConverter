@@ -67,7 +67,7 @@ struct Encoder {
         return TRUE;
     }
 
-    bool write(PngRows &source, QRgb *line, const QByteArray &nameComment,
+    bool write(PngRows &source, uchar *line, const QByteArray &nameComment,
                const QByteArray &reserved, bool optimize, const std::atomic_bool *cancel,
                qint64 &digestOffset)
     {
@@ -84,9 +84,11 @@ struct Encoder {
         jpeg.dest = &destination;
         jpeg.image_width = source.size().width();
         jpeg.image_height = source.size().height();
-        jpeg.input_components = source.grayscale8() ? 1 : 4;
-        // RGB32 in little-endian Windows memory is B, G, R, unused.
-        jpeg.in_color_space = source.grayscale8() ? JCS_GRAYSCALE : JCS_EXT_BGRX;
+        const auto format = source.rowFormat();
+        jpeg.input_components = format == QImage::Format_Grayscale8 ? 1
+            : format == QImage::Format_RGB888 ? 3 : 4;
+        jpeg.in_color_space = format == QImage::Format_Grayscale8 ? JCS_GRAYSCALE
+            : format == QImage::Format_RGB888 ? JCS_RGB : JCS_EXT_BGRX;
         jpeg_set_defaults(&jpeg);
         jpeg_set_quality(&jpeg, 95, TRUE);
         jpeg.optimize_coding = optimize;
@@ -127,10 +129,11 @@ struct Encoder {
                 return false;
             }
             if (source.hasAlpha()) {
+                auto *pixels = reinterpret_cast<QRgb *>(line);
                 for (int x = 0; x < source.size().width(); ++x) {
-                    const QRgb pixel = line[x];
+                    const QRgb pixel = pixels[x];
                     const int white = 255 - qAlpha(pixel);
-                    line[x] = qRgb(qRed(pixel) + white, qGreen(pixel) + white, qBlue(pixel) + white);
+                    pixels[x] = qRgb(qRed(pixel) + white, qGreen(pixel) + white, qBlue(pixel) + white);
                 }
             }
             JSAMPROW scanline = reinterpret_cast<JSAMPROW>(line);
@@ -150,13 +153,13 @@ QString encodePngJpeg(
     const QByteArray &digestPrefix, bool optimize, const std::atomic_bool *cancel,
     qint64 &digestOffset)
 {
-    QImage row(source.size().width(), 1, QImage::Format_RGB32);
+    QImage row(source.size().width(), 1, source.rowFormat());
     if (row.isNull()) {
         return QStringLiteral("Недостаточно памяти для создания JPEG");
     }
     const auto reserved = digestPrefix + QByteArray(64, '0');
     Encoder encoder(output);
-    if (!encoder.write(source, reinterpret_cast<QRgb *>(row.bits()), nameComment, reserved,
+    if (!encoder.write(source, row.bits(), nameComment, reserved,
                        optimize, cancel, digestOffset)) {
         if (cancel && cancel->load()) {
             return QStringLiteral("Отменено");

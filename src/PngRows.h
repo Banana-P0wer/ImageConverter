@@ -18,12 +18,12 @@ public:
     // Called with the first 62 bytes, enough for IHDR, optional pHYs and IDAT.
     [[nodiscard]] static bool supported(const QByteArray &header);
     [[nodiscard]] bool begin(QIODevice &input, QSize expected);
-    // Fills one row of gray bytes for grayscale8(), otherwise ARGB32_Premultiplied.
-    [[nodiscard]] bool grayscale8() const { return gray8_; }
-    [[nodiscard]] bool read(QRgb *row);
+    // Match the native row layout accepted by the JPEG encoder.
+    [[nodiscard]] QImage::Format rowFormat() const { return format_; }
+    [[nodiscard]] bool read(uchar *row);
     [[nodiscard]] QSize size() const { return size_; }
     [[nodiscard]] QSize dotsPerMeter() const { return density_; }
-    [[nodiscard]] bool hasAlpha() const { return alpha_; }
+    [[nodiscard]] bool hasAlpha() const { return format_ == QImage::Format_ARGB32_Premultiplied; }
 
 private:
     png_struct_def *png_ = nullptr;
@@ -32,6 +32,6 @@ private:
     QSize size_;
     QSize density_;
     int next_ = 0;
-    bool alpha_ = false;
-    bool gray8_ = false;
+    QImage::Format format_ = QImage::Format_Invalid;
+    QByteArray rgb16_;
 };
