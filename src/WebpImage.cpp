@@ -22,23 +22,30 @@ WebpImage WebpImage::probe(const QByteArray &header)
     return {{features.width, features.height}, bool(features.has_alpha)};
 }
 
-QImage WebpImage::decode(QIODevice &input, QSize target, const std::atomic_bool *cancel) const
+QImage WebpImage::decode(QIODevice &input, QSize target, const std::atomic_bool *cancel,
+                         Output output) const
 {
     if (target.isEmpty() || target.width() > size.width() || target.height() > size.height()
         || (cancel && cancel->load())) {
         return {};
     }
-    QImage result(target, alpha ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+    // A native, opaque frame needs just three bytes per pixel for libjpeg.
+    // Keep BGRA for transparency and the display path used by the preview.
+    const bool packed = output == Output::Jpeg && !alpha && target == size;
+    QImage result(target, packed ? QImage::Format_RGB888
+                                 : alpha ? QImage::Format_ARGB32 : QImage::Format_RGB32);
     WebPDecoderConfig config {};
     if (result.isNull() || !WebPInitDecoderConfig(&config)) {
         return {};
     }
+    // Only ask for a helper thread when packing saves at least 8 MB.
+    config.options.use_threads = packed && qint64(size.width()) * size.height() >= 8'000'000;
     config.options.use_scaling = target != size;
     config.options.scaled_width = target.width();
     config.options.scaled_height = target.height();
     auto &buffer = config.output;
     std::unique_ptr<WebPDecBuffer, decltype(&WebPFreeDecBuffer)> release(&buffer, WebPFreeDecBuffer);
-    buffer.colorspace = MODE_BGRA;
+    buffer.colorspace = packed ? MODE_RGB : MODE_BGRA;
     buffer.is_external_memory = 1;
     buffer.u.RGBA.rgba = result.bits();
     buffer.u.RGBA.stride = int(result.bytesPerLine());

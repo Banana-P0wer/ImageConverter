@@ -3,6 +3,7 @@
 #include "PngRows.h"
 #include "WebpImage.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QCryptographicHash>
 #include <QFile>
@@ -20,6 +21,7 @@ class TestImageConverter final : public QObject {
 
 private slots:
     void deepAndGrayPngRowsMatchQt();
+    void packedWebpMatchesFullJpeg();
     void incrementalWebpPreservesTransparencyAndRejectsShortReads();
     void convertsPngToRealJpegWithoutResizing();
     void detectsContentInsteadOfTrustingExtension();
@@ -92,6 +94,54 @@ void TestImageConverter::deepAndGrayPngRowsMatchQt()
     }
 }
 
+void TestImageConverter::packedWebpMatchesFullJpeg()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(723, 401, QImage::Format_RGB32);
+    QRandomGenerator random(41);
+    for (int y = 0; y < photo.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(photo.scanLine(y));
+        for (int x = 0; x < photo.width(); ++x) {
+            line[x] = random.generate() | 0xff000000u;
+        }
+    }
+
+    for (int quality : {85, 100}) {
+        const auto name = QStringLiteral("📷 фото  %1.webp").arg(quality);
+        const auto path = directory.filePath(name);
+        const auto target = path + ".jpg";
+        QVERIFY(photo.save(path, "WEBP", quality));
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto webp = WebpImage::probe(input.peek(62));
+        QVERIFY(!webp.alpha);
+        const auto packed = webp.decode(input, photo.size(), nullptr, WebpImage::Output::Jpeg);
+        QCOMPARE(packed.format(), QImage::Format_RGB888);
+        QVERIFY(input.seek(0));
+        const auto full = webp.decode(input, photo.size(), nullptr);
+        QCOMPARE(packed.convertToFormat(QImage::Format_RGB32), full);
+        QVERIFY(input.seek(0));
+        const auto digest = QCryptographicHash::hash(
+            name.toCaseFolded().toUtf8() + '\0' + input.readAll(), QCryptographicHash::Sha256);
+        input.close();
+        const auto result = ImageConverter::convert(path, target);
+        QVERIFY2(result.ok(), qPrintable(result.error));
+        QByteArray expected;
+        QBuffer buffer(&expected);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QImageWriter writer(&buffer, "jpg");
+        writer.setQuality(95);
+        writer.setOptimizedWrite(true);
+        writer.setText("ConvertedFrom", name);
+        writer.setText("ConvertedSHA256", QString::fromLatin1(digest.toHex()));
+        QVERIFY(writer.write(full));
+        QFile output(target);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        QCOMPARE(output.readAll(), expected);
+    }
+}
+
 void TestImageConverter::incrementalWebpPreservesTransparencyAndRejectsShortReads()
 {
     QTemporaryDir directory;
@@ -114,6 +164,8 @@ void TestImageConverter::incrementalWebpPreservesTransparencyAndRejectsShortRead
         QVERIFY(webp.alpha);
         const auto decoded = webp.decode(input, photo.size(), nullptr);
         QCOMPARE(decoded, QImage(path).convertToFormat(QImage::Format_ARGB32));
+        QVERIFY(input.seek(0));
+        QCOMPARE(webp.decode(input, photo.size(), nullptr, WebpImage::Output::Jpeg), decoded);
         QVERIFY(input.seek(0));
         const auto reduced = webp.decode(input, {240, 133}, nullptr);
         QCOMPARE(reduced.size(), QSize(240, 133));

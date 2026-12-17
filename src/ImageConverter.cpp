@@ -566,15 +566,18 @@ ConversionResult ImageConverter::convert(
                 : ConversionResult {QStringLiteral("Не удалось прочитать PNG")};
         }
     } else {
-        source = webp.size.isEmpty() ? reader.read() : webp.decode(data, encodedSize, cancelRequested);
+        source = webp.size.isEmpty() ? reader.read()
+            : webp.decode(data, encodedSize, cancelRequested, WebpImage::Output::Jpeg);
         if (source.isNull()) {
             return isCancelled(cancelRequested) ? cancelledResult
                 : ConversionResult {webp.size.isEmpty() ? readErrorText(reader.error())
                                                         : QStringLiteral("Не удалось прочитать WebP")};
         }
-        const auto error = prepareForJpeg(source, cancelRequested);
-        if (!error.isEmpty()) {
-            return {error};
+        if (webp.size.isEmpty() || source.format() != QImage::Format_RGB888) {
+            const auto error = prepareForJpeg(source, cancelRequested);
+            if (!error.isEmpty()) {
+                return {error};
+            }
         }
     }
     const auto directory = QFileInfo(outputPath).absolutePath();
@@ -587,10 +590,12 @@ ConversionResult ImageConverter::convert(
     }
 
     const bool optimize = qint64(encodedSize.width()) * encodedSize.height() <= maximumOptimizedPixels;
+    const auto nameComment = [&] {
+        return (convertedFromKey + QStringLiteral(": ") + input.fileName().simplified()).toUtf8();
+    };
     qint64 digestOffset = -1;
     if (stream) {
-        const auto error = encodePngJpeg(output, rows,
-            (convertedFromKey + QStringLiteral(": ") + input.fileName().simplified()).toUtf8(),
+        const auto error = encodePngJpeg(output, rows, nameComment(),
             digestKey.toLatin1() + ": ", optimize, cancelRequested, digestOffset);
         if (!error.isEmpty()) {
             return {error};
@@ -604,6 +609,12 @@ ConversionResult ImageConverter::convert(
     if (stream) {
         if (!output.fillHeader(digestOffset, digest.toLatin1())) {
             return {output.errorString()};
+        }
+    } else if (!webp.size.isEmpty()) {
+        const auto error = encodeWebpJpeg(output, source, nameComment(),
+            digestKey.toLatin1() + ": " + digest.toLatin1(), optimize, cancelRequested);
+        if (!error.isEmpty()) {
+            return {error};
         }
     } else {
         QImageWriter writer(&output, "jpg");
