@@ -378,11 +378,8 @@ void MainWindow::processImages()
                     .arg(i + 1).arg(plan.items.size()).arg(name,
                         remaining.isEmpty() ? QString() : QLatin1Char('\n') + remaining));
                 doneBytes += item.sourceSize;
-                if (item.version.valid && !item.version.matches(item.sourcePath)) {
-                    summary.addError(name, QStringLiteral("Исходник изменился после поиска"));
-                    continue;
-                }
-                const auto result = ImageConverter::convert(item.sourcePath, item.outputPath, &cancel);
+                const auto result = ImageConverter::convert(
+                    item.sourcePath, item.outputPath, &cancel, item.version);
                 if (!result.ok()) {
                     if (!cancel.load()) {
                         summary.addError(name, result.error);

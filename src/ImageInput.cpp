@@ -29,7 +29,8 @@ ImageInput::Status ImageInput::prepare()
         && 8 + qint64(qFromLittleEndian<quint32>(header.constData() + 4)) > size()) {
         return Status::Incomplete;
     }
-    if (header.startsWith("\x89PNG\r\n\x1a\n")) {
+    png_ = header.startsWith("\x89PNG\r\n\x1a\n");
+    if (png_) {
         animatedPng_ = hasAnimationControl();
     }
     if (cancelled()) {

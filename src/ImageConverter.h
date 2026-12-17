@@ -63,5 +63,6 @@ public:
     [[nodiscard]] static ConversionResult convert(
         const QString &sourcePath,
         const QString &outputPath,
-        const std::atomic_bool *cancelRequested = nullptr);
+        const std::atomic_bool *cancelRequested = nullptr,
+        const FileStamp &expectedSource = {});
 };

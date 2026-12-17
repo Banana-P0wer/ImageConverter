@@ -2,6 +2,7 @@
 #include "RecycleBin.h"
 
 #include <QDir>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -32,6 +33,8 @@ private slots:
     void detectsTruncatedCameraJpeg();
     void recyclingRequiresUnchangedSourceAndOutput();
     void changedSourceAndDamagedResultAreNotSkipped();
+    void sourceMarkerMatchesIndependentDigest();
+    void rejectsSourcesChangedAfterPlanning();
     void repeatedSelectionsAndGapsDoNotDuplicateOutput();
     void ignoresOnlyRootResultsAndRejectsEscapingPaths();
 };
@@ -451,6 +454,60 @@ void TestImageConverter::recyclingRequiresUnchangedSourceAndOutput()
     QVERIFY(!current.unchanged());
     QVERIFY(!current.recycle(running));
     QVERIFY(QFileInfo::exists(path));
+}
+
+void TestImageConverter::sourceMarkerMatchesIndependentDigest()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(529, 479, QImage::Format_RGB32);
+    QRandomGenerator random(781);
+    for (int y = 0; y < photo.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(photo.scanLine(y));
+        for (int x = 0; x < photo.width(); ++x) {
+            line[x] = 0xff000000u | random.generate();
+        }
+    }
+    for (const auto &ext : {QStringLiteral("png"), QStringLiteral("webp"), QStringLiteral("jpg")}) {
+        const QString name = QStringLiteral("ФОТО 50%.") + ext;
+        const QString source = directory.filePath(name);
+        const QString result = directory.filePath(ext + QStringLiteral("-copy.jpg"));
+        QVERIFY(photo.save(source));
+        QFile input(source);
+        if (ext == QStringLiteral("png")) {
+            QVERIFY(input.open(QIODevice::Append));
+            QCOMPARE(input.write(QByteArray(65000, 't')), qint64(65000));
+            input.close();
+        }
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const QByteArray expected = QCryptographicHash::hash(
+            name.toCaseFolded().toUtf8() + '\0' + input.readAll(), QCryptographicHash::Sha256);
+        input.close();
+        const auto conversion = ImageConverter::convert(source, result);
+        QVERIFY2(conversion.ok(), qPrintable(conversion.error));
+        QImageReader reader(result);
+        QCOMPARE(reader.size(), photo.size());
+        QCOMPARE(reader.text(QStringLiteral("ConvertedSHA256")), QString::fromLatin1(expected.toHex()));
+    }
+}
+
+void TestImageConverter::rejectsSourcesChangedAfterPlanning()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath("version.png");
+    QImage photo(20, 10, QImage::Format_RGB32);
+    photo.fill(Qt::cyan);
+    QVERIFY(photo.save(path));
+    const auto plan = ImageConverter::plan({path});
+    QCOMPARE(plan.items.size(), 1);
+    const auto &item = plan.items.first();
+    QVERIFY(QFile::rename(path, directory.filePath("previous.png")));
+    QVERIFY(photo.save(path));
+    const auto result = ImageConverter::convert(path, item.outputPath, nullptr, item.version);
+    QVERIFY(!result.ok());
+    QVERIFY(result.error.contains(QStringLiteral("изменился")));
+    QVERIFY(!QFileInfo::exists(item.outputPath));
 }
 
 void TestImageConverter::changedSourceAndDamagedResultAreNotSkipped()

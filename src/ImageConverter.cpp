@@ -64,48 +64,79 @@ QString readErrorText(QImageReader::ImageReaderError error)
     }
 }
 
-// Hash the name too: different inputs with identical bytes can legitimately
-// share a base name (for instance a PNG misnamed .webp).
-QString fingerprint(const QFileInfo &source, const std::atomic_bool *cancel)
-{
-    QFile file(source.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
+// PNG is decoded in order. Feed its bytes into SHA-256 on the way to
+// libpng, including bytes buffered by QIODevice::peek. Other codecs may seek;
+// for them finish() reads the original file from offset zero on the same handle.
+class HashedInput final : public QIODevice {
+public:
+    HashedInput(QFile &file, const std::atomic_bool *cancel)
+        : file_(file), cancel_(cancel), length_(file.size())
+    {
+        QByteArray name = QFileInfo(file).fileName().toCaseFolded().toUtf8();
+        name.append('\0');
+        good_ = BCryptOpenAlgorithmProvider(&algorithm_, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0
+            && BCryptCreateHash(algorithm_, &hash_, nullptr, 0, nullptr, 0, 0) >= 0
+            && BCryptHashData(hash_, reinterpret_cast<PUCHAR>(name.data()), name.size(), 0) >= 0;
+        QIODevice::open(ReadOnly);
     }
-    // Use the system SHA-256 implementation with CPU acceleration. Keep
-    // memory bounded and allow cancellation even on a large network file.
-    struct Digest {
-        BCRYPT_ALG_HANDLE algorithm = nullptr;
-        BCRYPT_HASH_HANDLE hash = nullptr;
-        ~Digest() {
-            if (hash) BCryptDestroyHash(hash);
-            if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
-        }
-    } state;
-    QByteArray name = source.fileName().toCaseFolded().toUtf8();
-    name.append('\0');
-    if (BCryptOpenAlgorithmProvider(&state.algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0
-        || BCryptCreateHash(state.algorithm, &state.hash, nullptr, 0, nullptr, 0, 0) < 0
-        || BCryptHashData(state.hash, reinterpret_cast<PUCHAR>(name.data()), name.size(), 0) < 0) {
-        return {};
+
+    ~HashedInput() override
+    {
+        if (hash_) BCryptDestroyHash(hash_);
+        if (algorithm_) BCryptCloseAlgorithmProvider(algorithm_, 0);
     }
-    QByteArray buffer(128 * 1024, Qt::Uninitialized);
-    while (!file.atEnd()) {
-        if (isCancelled(cancel)) {
+
+    bool isSequential() const override { return true; }
+    qint64 bytesAvailable() const override { return QIODevice::bytesAvailable() + file_.bytesAvailable(); }
+
+    QString finish()
+    {
+        if (!good_ || isCancelled(cancel_) || (file_.pos() != consumed_ && !file_.seek(consumed_))) {
             return {};
         }
-        const qint64 count = file.read(buffer.data(), buffer.size());
-        if (count <= 0
-            || BCryptHashData(state.hash, reinterpret_cast<PUCHAR>(buffer.data()), count, 0) < 0) {
+        // Some images have data after the last scanline. It belongs to the
+        // fingerprint too, even if the decoder has stopped reading.
+        if (consumed_ < length_) {
+            QByteArray buffer(128 * 1024, Qt::Uninitialized);
+            while (consumed_ < length_) {
+                if (readData(buffer.data(), buffer.size()) <= 0) {
+                    return {};
+                }
+            }
+        }
+        QByteArray hash(32, Qt::Uninitialized);
+        if (!good_ || consumed_ != length_
+            || BCryptFinishHash(hash_, reinterpret_cast<PUCHAR>(hash.data()), hash.size(), 0) < 0) {
             return {};
         }
+        return QString::fromLatin1(hash.toHex());
     }
-    QByteArray hash(32, Qt::Uninitialized);
-    if (BCryptFinishHash(state.hash, reinterpret_cast<PUCHAR>(hash.data()), hash.size(), 0) < 0) {
-        return {};
+
+protected:
+    qint64 readData(char *data, qint64 size) override
+    {
+        if (isCancelled(cancel_)) {
+            return -1;
+        }
+        const auto count = file_.read(data, size);
+        if (count > 0) {
+            consumed_ += count;
+            good_ = good_ && BCryptHashData(hash_, reinterpret_cast<PUCHAR>(data), count, 0) >= 0;
+        }
+        return count;
     }
-    return QString::fromLatin1(hash.toHex());
-}
+
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    QFile &file_;
+    const std::atomic_bool *cancel_;
+    qint64 length_;
+    qint64 consumed_ = 0;
+    BCRYPT_ALG_HANDLE algorithm_ = nullptr;
+    BCRYPT_HASH_HANDLE hash_ = nullptr;
+    bool good_ = false;
+};
 
 bool isPreviousOutput(const QString &path, const QFileInfo &source, QString &digest,
                       const std::atomic_bool *cancel)
@@ -124,7 +155,10 @@ bool isPreviousOutput(const QString &path, const QFileInfo &source, QString &dig
     const QString previous = reader.text(digestKey);
     if (!previous.isEmpty()) {
         if (digest.isEmpty()) {
-            digest = fingerprint(source, cancel);
+            QFile input(source.absoluteFilePath());
+            if (input.open(QIODevice::ReadOnly)) {
+                digest = HashedInput(input, cancel).finish();
+            }
         }
         return previous == digest;
     }
@@ -362,7 +396,8 @@ ConversionPlan ImageConverter::plan(
 ConversionResult ImageConverter::convert(
     const QString &sourcePath,
     const QString &outputPath,
-    const std::atomic_bool *cancelRequested)
+    const std::atomic_bool *cancelRequested,
+    const FileStamp &expectedSource)
 {
     const ConversionResult cancelledResult {QStringLiteral("Отменено")};
     if (isCancelled(cancelRequested)) {
@@ -371,12 +406,16 @@ ConversionResult ImageConverter::convert(
 
     const QFileInfo input(sourcePath);
     const FileStamp version = FileStamp::read(sourcePath);
+    if (expectedSource.valid && expectedSource != version) {
+        return {QStringLiteral("Исходник изменился после поиска")};
+    }
     ImageInput file(sourcePath, cancelRequested);
     const auto status = file.prepare();
     if (status != ImageInput::Status::Ready) {
         return {inputErrorText(status)};
     }
-    QImageReader reader(&file);
+    HashedInput data(file, cancelRequested);
+    QImageReader reader(file.isPng() ? static_cast<QIODevice *>(&data) : &file);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
 
@@ -423,12 +462,13 @@ ConversionResult ImageConverter::convert(
     if (isCancelled(cancelRequested)) {
         return cancelledResult;
     }
-    const QString digest = fingerprint(input, cancelRequested);
+    const QString digest = data.finish();
     if (digest.isEmpty()) {
         return isCancelled(cancelRequested) ? cancelledResult
             : ConversionResult {QStringLiteral("Не удалось проверить исходный файл")};
     }
-    if (!QDir().mkpath(QFileInfo(outputPath).absolutePath())) {
+    const auto directory = QFileInfo(outputPath).absolutePath();
+    if (directory != input.absolutePath() && !QDir().mkpath(directory)) {
         return {QStringLiteral("Не удалось создать папку для результата")};
     }
     AtomicOutput output(cancelRequested);
@@ -451,7 +491,7 @@ ConversionResult ImageConverter::convert(
     }
     // Never replace a file that arrived between planning and saving.
     FileStamp published;
-    if (!output.commit(QFileInfo(sourcePath).lastModified(), &published)) {
+    if (!output.commit(input.lastModified(), &published)) {
         return {output.errorString()};
     }
     return {{}, animated ? QStringLiteral("анимация, сохранён только первый кадр") : QString(), published};
