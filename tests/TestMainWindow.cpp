@@ -37,6 +37,7 @@ private slots:
     void estimatesRemainingTime();
     void convertBatchKeepsWindowResponsive();
     void cancelAndCloseStopFurtherWork();
+    void largeSelectionsAreDeduplicatedAndBounded();
 };
 
 void TestMainWindow::startsInFolderModeWithProcessingDisabled()
@@ -238,6 +239,27 @@ void TestMainWindow::cancelAndCloseStopFurtherWork()
     QTRY_VERIFY(!window.isVisible());
     QCOMPARE(QDir(directory.path()).entryList(QDir::Files | QDir::Hidden),
              QStringList {QStringLiteral("original.png")});
+}
+
+void TestMainWindow::largeSelectionsAreDeduplicatedAndBounded()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QStringList paths;
+    for (int i = 0; i < 50; ++i) {
+        QFile photo(directory.filePath(QStringLiteral("%1.png").arg(i)));
+        QVERIFY(photo.open(QIODevice::WriteOnly));
+        paths.append(photo.fileName());
+        paths.append(photo.fileName());
+    }
+    MainWindow window;
+    window.show();
+    window.selectInputs(paths);
+    auto *path = window.findChild<QLineEdit *>();
+    QVERIFY(path);
+    QTRY_VERIFY(path->text().startsWith(QStringLiteral("Выбрано картинок: 50")));
+    QCOMPARE(path->toolTip().count('\n'), 12);
+    QVERIFY(path->toolTip().endsWith(QStringLiteral("ещё 38")));
 }
 
 QTEST_MAIN(TestMainWindow)

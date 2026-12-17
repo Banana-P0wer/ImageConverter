@@ -53,7 +53,8 @@ public:
     // A set cancelRequested flag makes these return early with partial results.
     [[nodiscard]] static QStringList discoverImages(
         const QString &inputPath,
-        const std::atomic_bool *cancelRequested = nullptr);
+        const std::atomic_bool *cancelRequested = nullptr,
+        const QString &excludedRootFolder = {});
     [[nodiscard]] static ConversionPlan plan(
         const QStringList &sourcePaths,
         const OutputLocation &location = {},

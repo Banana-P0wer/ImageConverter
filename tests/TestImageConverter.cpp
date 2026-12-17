@@ -31,6 +31,7 @@ private slots:
     void recyclingRequiresUnchangedSourceAndOutput();
     void changedSourceAndDamagedResultAreNotSkipped();
     void repeatedSelectionsAndGapsDoNotDuplicateOutput();
+    void ignoresOnlyRootResultsAndRejectsEscapingPaths();
 };
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
@@ -456,6 +457,27 @@ void TestImageConverter::repeatedSelectionsAndGapsDoNotDuplicateOutput()
     const auto second = ImageConverter::plan({path});
     QCOMPARE(second.alreadyConvertedCount, 1);
     QVERIFY(second.items.isEmpty());
+}
+
+void TestImageConverter::ignoresOnlyRootResultsAndRejectsEscapingPaths()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkpath("album/jpg/nested"));
+    QVERIFY(root.mkpath("album/sub/JPG"));
+    QImage photo(20, 10, QImage::Format_RGB32);
+    photo.fill(Qt::cyan);
+    QVERIFY(photo.save(root.filePath("album/jpg/nested/result.jpg")));
+    const auto kept = root.filePath("album/sub/JPG/actual.png");
+    const auto outside = root.filePath("outside.png");
+    QVERIFY(photo.save(kept));
+    QVERIFY(photo.save(outside));
+    const auto album = root.filePath("album");
+    QCOMPARE(ImageConverter::discoverImages(album, nullptr, "JPG"), QStringList {kept});
+    QCOMPARE(ImageConverter::discoverImages(album).size(), 2);
+    QVERIFY(ImageConverter::plan({outside}, {"JPG", album}).items.isEmpty());
+    QVERIFY(ImageConverter::plan({kept}, {"../elsewhere", album}).items.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestImageConverter)

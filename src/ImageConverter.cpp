@@ -146,7 +146,9 @@ QString outputDirectoryFor(const QFileInfo &sourceInfo, const OutputLocation &lo
     const QDir root(location.sourceRoot.isEmpty() ? sourceInfo.absolutePath() : location.sourceRoot);
     const QString relative = root.relativeFilePath(sourceInfo.absolutePath());
     const QString &results = location.resultsFolderName;
-    if (relative.compare(results, Qt::CaseInsensitive) == 0
+    if (relative == QStringLiteral("..") || relative.startsWith(QStringLiteral("../"))
+        || QDir::isAbsolutePath(relative)
+        || relative.compare(results, Qt::CaseInsensitive) == 0
         || relative.startsWith(results + QLatin1Char('/'), Qt::CaseInsensitive)) {
         return {};
     }
@@ -217,8 +219,12 @@ bool ImageConverter::isSupportedImage(const QString &filePath)
 
 QStringList ImageConverter::discoverImages(
     const QString &inputPath,
-    const std::atomic_bool *cancelRequested)
+    const std::atomic_bool *cancelRequested,
+    const QString &excludedRootFolder)
 {
+    if (isCancelled(cancelRequested)) {
+        return {};
+    }
     const QFileInfo input(inputPath);
     if (input.isFile()) {
         return isSupportedImage(input.absoluteFilePath())
@@ -230,15 +236,23 @@ QStringList ImageConverter::discoverImages(
     }
 
     QStringList result;
-    QDirIterator iterator(
-        input.absoluteFilePath(),
-        QDir::Files | QDir::Readable | QDir::NoSymLinks | QDir::NoDotAndDotDot,
-        QDirIterator::Subdirectories);
-    while (!isCancelled(cancelRequested) && iterator.hasNext()) {
-        // The iterator root is absolute, so the paths it yields already are.
-        const QString path = iterator.next();
-        if (isSupportedImage(path)) {
-            result.append(path);
+    const QString root = input.absoluteFilePath();
+    QStringList pending {root};
+    while (!pending.isEmpty() && !isCancelled(cancelRequested)) {
+        const QString directory = pending.takeLast();
+        QDirIterator entries(directory, QDir::Files | QDir::Dirs | QDir::Readable
+                                      | QDir::NoSymLinks | QDir::NoDotAndDotDot);
+        while (!isCancelled(cancelRequested) && entries.hasNext()) {
+            const QString path = entries.next();
+            const auto info = entries.fileInfo();
+            if (info.isDir()) {
+                if (!info.isJunction()
+                    && !(directory == root && info.fileName().compare(excludedRootFolder, Qt::CaseInsensitive) == 0)) {
+                    pending.append(path);
+                }
+            } else if (isSupportedImage(path)) {
+                result.append(path);
+            }
         }
     }
     if (isCancelled(cancelRequested)) {
@@ -254,6 +268,15 @@ ConversionPlan ImageConverter::plan(
     const std::atomic_bool *cancelRequested)
 {
     ConversionPlan result;
+    if (!location.resultsFolderName.isEmpty()
+        && (location.resultsFolderName == QStringLiteral(".")
+            || location.resultsFolderName == QStringLiteral("..")
+            || location.resultsFolderName.contains(QLatin1Char('/'))
+            || location.resultsFolderName.contains(QLatin1Char('\\'))
+            || location.resultsFolderName.contains(QLatin1Char(':')))) {
+        result.addError(QStringLiteral("Недопустимое имя подпапки для результатов"));
+        return result;
+    }
     QSet<QString> reserved;
     QSet<QString> seen;
     ConflictIndex index;
@@ -288,7 +311,6 @@ ConversionPlan ImageConverter::plan(
         if (outputDirectory.isEmpty()) {
             continue;
         }
-
         if (isJpegFormat(sourceInfo.suffix().toLatin1())) {
             QImageReader reader(sourcePath);
             reader.setDecideFormatFromContent(true);

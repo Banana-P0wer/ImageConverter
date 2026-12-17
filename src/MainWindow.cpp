@@ -20,6 +20,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QScreen>
+#include <QSet>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -225,32 +226,59 @@ void MainWindow::chooseInput()
 
 void MainWindow::selectInputs(const QStringList &paths)
 {
-    if (task_.active()) {
+    if (task_.active() || paths.isEmpty()) {
         return;
     }
-    for (const QString &path : paths) {
-        if (QFileInfo(path).isDir()) {
-            folderModeButton_->setChecked(true);
-            setSelection({QFileInfo(path).absoluteFilePath()});
+    struct Selection {
+        QStringList paths;
+        bool folder = false;
+    };
+    const auto classify = [paths](const std::atomic_bool &cancel, const BackgroundTask::Report &) {
+        Selection result;
+        QSet<QString> seen;
+        for (const QString &path : paths) {
+            if (cancel.load()) {
+                return Selection {};
+            }
+            const QFileInfo info(path);
+            if (info.isDir()) {
+                return Selection {{info.absoluteFilePath()}, true};
+            }
+            if (ImageConverter::isSupportedImage(path) && info.isFile()) {
+                const auto absolute = info.absoluteFilePath();
+                const auto key = absolute.toCaseFolded();
+                if (!seen.contains(key)) {
+                    seen.insert(key);
+                    result.paths.append(absolute);
+                }
+            }
+        }
+        return result;
+    };
+    const auto apply = [this, first = paths.first()](const Selection &selection, bool cancelled) {
+        if (cancelled) {
             return;
         }
-    }
-
-    QStringList images;
-    for (const QString &path : paths) {
-        const QFileInfo info(path);
-        if (info.isFile() && ImageConverter::isSupportedImage(path)) {
-            images.append(info.absoluteFilePath());
+        if (selection.paths.isEmpty()) {
+            statusLabel_->setText(QStringLiteral(
+                "Не подходит: %1\nНужна папка или картинки PNG, JPG, JPEG или WebP.")
+                .arg(statusLabel_->fontMetrics().elidedText(
+                    QDir::toNativeSeparators(first), Qt::ElideMiddle, qMax(240, width() - 180))));
+            return;
         }
+        (selection.folder ? folderModeButton_ : imageModeButton_)->setChecked(true);
+        setSelection(selection.paths);
+    };
+    // Small local selections are immediate. File status checks on a share
+    // or a large drag selection must not monopolize the GUI thread.
+    if (paths.size() > 16 || std::any_of(paths.cbegin(), paths.cend(), [](const QString &path) {
+            return QDir::fromNativeSeparators(path).startsWith(QStringLiteral("//"));
+        })) {
+        task_.start(QStringLiteral("Проверка выбранных файлов…"), classify, apply);
+    } else {
+        const std::atomic_bool running {false};
+        apply(classify(running, {}), false);
     }
-    if (images.isEmpty()) {
-        statusLabel_->setText(QStringLiteral(
-            "Не подходит: %1\nНужна папка или картинки PNG, JPG, JPEG или WebP.")
-            .arg(QDir::toNativeSeparators(paths.value(0))));
-        return;
-    }
-    imageModeButton_->setChecked(true);
-    setSelection(images);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
@@ -275,16 +303,20 @@ void MainWindow::setSelection(const QStringList &paths)
     selectedPaths_ = paths;
     QStringList nativePaths;
     QStringList names;
-    for (const QString &path : paths) {
+    constexpr int maxTooltipPaths = 12;
+    for (const QString &path : paths.mid(0, maxTooltipPaths)) {
         nativePaths.append(QDir::toNativeSeparators(path));
         names.append(QFileInfo(path).fileName());
+    }
+    if (paths.size() > maxTooltipPaths) {
+        nativePaths.append(QStringLiteral("… и ещё %1").arg(paths.size() - maxTooltipPaths));
     }
     pathEdit_->setText(paths.size() == 1
         ? nativePaths.first()
         : QStringLiteral("Выбрано картинок: %1 — %2%3")
               .arg(paths.size())
-              .arg(names.mid(0, 3).join(QStringLiteral(", ")))
-              .arg(paths.size() > 3 ? QStringLiteral(", …") : QString()));
+              .arg(names.mid(0, 3).join(QStringLiteral(", ")),
+                   paths.size() > 3 ? QStringLiteral(", …") : QString()));
     pathEdit_->setToolTip(nativePaths.join(QLatin1Char('\n')));
     processButton_->setEnabled(true);
     statusLabel_->setText(QStringLiteral(
@@ -317,7 +349,7 @@ void MainWindow::processImages()
                                            const BackgroundTask::Report &report) {
             Summary summary;
             const QStringList files = folder
-                ? ImageConverter::discoverImages(paths.first(), &cancel) : paths;
+                ? ImageConverter::discoverImages(paths.first(), &cancel, location.resultsFolderName) : paths;
             summary.found = files.size();
             if (files.isEmpty() || cancel.load()) {
                 return summary;
