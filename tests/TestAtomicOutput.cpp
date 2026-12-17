@@ -20,6 +20,7 @@ private slots:
     void cannotReplaceUnexpectedFile();
     void simultaneousWritersPublishOnlyOnce();
     void publishesOnlyCompleteFile();
+    void reservedHeaderCannotExtendFileOrBypassCancellation();
     void processDeathDiscardsPartialFile();
     void childWriter();
 };
@@ -122,6 +123,30 @@ void TestAtomicOutput::publishesOnlyCompleteFile()
     QVERIFY2(file.commit(), qPrintable(file.errorString()));
     QCOMPARE(contents(target), QByteArray("complete"));
     QCOMPARE(files(folder).size(), 1);
+}
+
+void TestAtomicOutput::reservedHeaderCannotExtendFileOrBypassCancellation()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath("reserved.jpg");
+    for (bool cancel : {false, true}) {
+        std::atomic_bool cancelled {false};
+        AtomicOutput output(&cancelled);
+        QVERIFY(output.begin(path));
+        QCOMPARE(output.write("123456"), qint64(6));
+        cancelled.store(cancel);
+        QVERIFY(!output.fillHeader(cancel ? 1 : 5, "XX"));
+        QVERIFY(!output.commit());
+    }
+    QVERIFY(files(directory).isEmpty());
+    AtomicOutput output;
+    QVERIFY(output.begin(path));
+    QCOMPARE(output.write("123456"), qint64(6));
+    QVERIFY(output.fillHeader(1, "XX"));
+    QCOMPARE(output.write("7"), qint64(1));
+    QVERIFY(output.commit());
+    QCOMPARE(contents(path), QByteArray("1XX4567"));
 }
 
 void TestAtomicOutput::simultaneousWritersPublishOnlyOnce()

@@ -2,6 +2,8 @@
 #include "AtomicOutput.h"
 #include "ImageInput.h"
 #include "OutputName.h"
+#include "JpegEncoder.h"
+#include "PngRows.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -183,6 +185,39 @@ bool flattenOntoWhite(QImage &image, const std::atomic_bool *cancelRequested)
         }
     }
     return image.reinterpretAsFormat(QImage::Format_RGB32);
+}
+
+QString decodeForJpeg(QImageReader &reader, QImage &source, const std::atomic_bool *cancelRequested)
+{
+    source = reader.read();
+    if (isCancelled(cancelRequested)) {
+        return QStringLiteral("Отменено");
+    }
+    if (source.isNull()) {
+        return readErrorText(reader.error());
+    }
+
+    // Work in the decoded buffer itself: a second full-size copy doubles peak memory.
+    if (source.hasAlphaChannel()) {
+        source.convertTo(QImage::Format_ARGB32_Premultiplied);
+        // Never reinterpret a smaller pixel format if the conversion failed.
+        if (source.format() != QImage::Format_ARGB32_Premultiplied
+            || !flattenOntoWhite(source, cancelRequested)) {
+            return isCancelled(cancelRequested) ? QStringLiteral("Отменено")
+                : QStringLiteral("Не удалось подготовить прозрачные пиксели");
+        }
+    } else if (source.format() != QImage::Format_RGB32
+               && source.format() != QImage::Format_Grayscale8) {
+        source.convertTo(QImage::Format_RGB32);
+    }
+    if (source.format() != QImage::Format_RGB32 && source.format() != QImage::Format_Grayscale8) {
+        return QStringLiteral("Недостаточно памяти для создания JPEG");
+    }
+
+    if (isCancelled(cancelRequested)) {
+        return QStringLiteral("Отменено");
+    }
+    return {};
 }
 
 // Empty when the source itself lies inside the results folder: that is earlier output, not input.
@@ -463,7 +498,10 @@ ConversionResult ImageConverter::convert(
         return {inputErrorText(status)};
     }
     HashedInput data(file, cancelRequested);
-    QImageReader reader(file.isPng() ? static_cast<QIODevice *>(&data) : &file);
+    const bool stream = file.isPng() && PngRows::supported(file.peek(62));
+    // For large PNGs the header probe must not consume any fingerprint bytes.
+    // The row decoder feeds the hash from byte zero after the size check.
+    QImageReader reader(file.isPng() && !stream ? static_cast<QIODevice *>(&data) : &file);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
 
@@ -482,38 +520,18 @@ ConversionResult ImageConverter::convert(
     if (isCancelled(cancelRequested)) {
         return cancelledResult;
     }
-    QImage source = reader.read();
-    if (file.cancelled()) {
-        return cancelledResult;
-    }
-    if (source.isNull()) {
-        return {readErrorText(reader.error())};
-    }
-
-    // Work in the decoded buffer itself: a second full-size copy doubles peak memory.
-    if (source.hasAlphaChannel()) {
-        source.convertTo(QImage::Format_ARGB32_Premultiplied);
-        // Never reinterpret a smaller pixel format if the conversion failed.
-        if (source.format() != QImage::Format_ARGB32_Premultiplied
-            || !flattenOntoWhite(source, cancelRequested)) {
+    PngRows rows;
+    QImage source;
+    if (stream) {
+        if (!file.seek(0) || !rows.begin(data, encodedSize)) {
             return isCancelled(cancelRequested) ? cancelledResult
-                : ConversionResult {QStringLiteral("Не удалось подготовить прозрачные пиксели")};
+                : ConversionResult {QStringLiteral("Не удалось прочитать PNG")};
         }
-    } else if (source.format() != QImage::Format_RGB32
-               && source.format() != QImage::Format_Grayscale8) {
-        source.convertTo(QImage::Format_RGB32);
-    }
-    if (source.format() != QImage::Format_RGB32 && source.format() != QImage::Format_Grayscale8) {
-        return {QStringLiteral("Недостаточно памяти для создания JPEG")};
-    }
-
-    if (isCancelled(cancelRequested)) {
-        return cancelledResult;
-    }
-    const QString digest = data.finish();
-    if (digest.isEmpty()) {
-        return isCancelled(cancelRequested) ? cancelledResult
-            : ConversionResult {QStringLiteral("Не удалось проверить исходный файл")};
+    } else {
+        const auto error = decodeForJpeg(reader, source, cancelRequested);
+        if (!error.isEmpty()) {
+            return {error};
+        }
     }
     const auto directory = QFileInfo(outputPath).absolutePath();
     if (!usableDirectory(input, directory, true)) {
@@ -524,15 +542,35 @@ ConversionResult ImageConverter::convert(
         return {output.errorString()};
     }
 
-    QImageWriter writer(&output, "jpg");
-    writer.setQuality(95);
-    // Optimized coding keeps a second full copy of the image inside libjpeg; skip it for huge images.
-    writer.setOptimizedWrite(static_cast<qint64>(source.width()) * source.height() <= maximumOptimizedPixels);
-    writer.setText(convertedFromKey, input.fileName());
-    writer.setText(digestKey, digest);
-    if (!writer.write(source)) {
+    const bool optimize = qint64(encodedSize.width()) * encodedSize.height() <= maximumOptimizedPixels;
+    qint64 digestOffset = -1;
+    if (stream) {
+        const auto error = encodePngJpeg(output, rows,
+            (convertedFromKey + QStringLiteral(": ") + input.fileName().simplified()).toUtf8(),
+            digestKey.toLatin1() + ": ", optimize, cancelRequested, digestOffset);
+        if (!error.isEmpty()) {
+            return {error};
+        }
+    }
+    const QString digest = data.finish();
+    if (digest.size() != 64) {
         return isCancelled(cancelRequested) ? cancelledResult
-            : ConversionResult {QStringLiteral("Не удалось записать JPEG. %1").arg(output.errorString())};
+            : ConversionResult {QStringLiteral("Не удалось проверить исходный файл")};
+    }
+    if (stream) {
+        if (!output.fillHeader(digestOffset, digest.toLatin1())) {
+            return {output.errorString()};
+        }
+    } else {
+        QImageWriter writer(&output, "jpg");
+        writer.setQuality(95);
+        writer.setOptimizedWrite(optimize);
+        writer.setText(convertedFromKey, input.fileName());
+        writer.setText(digestKey, digest);
+        if (!writer.write(source)) {
+            return isCancelled(cancelRequested) ? cancelledResult
+                : ConversionResult {QStringLiteral("Не удалось записать JPEG. %1").arg(output.errorString())};
+        }
     }
     if (version.valid && !version.matches(sourcePath)) {
         return {QStringLiteral("Исходник изменился во время обработки")};

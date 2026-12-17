@@ -15,6 +15,7 @@ public:
     ~AtomicOutput() override;
 
     [[nodiscard]] bool begin(const QString &destination);
+    [[nodiscard]] bool fillHeader(qint64 offset, const QByteArray &bytes);
     [[nodiscard]] bool commit(const QDateTime &modified = {}, FileStamp *published = nullptr);
     bool isSequential() const override { return true; }
 

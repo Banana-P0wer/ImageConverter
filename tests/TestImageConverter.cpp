@@ -1,5 +1,6 @@
 #include "ImageConverter.h"
 #include "RecycleBin.h"
+#include "PngRows.h"
 
 #include <QDir>
 #include <QCryptographicHash>
@@ -7,6 +8,8 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
+#include <QImageWriter>
+#include <QPainter>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -35,6 +38,8 @@ private slots:
     void recyclingRequiresUnchangedSourceAndOutput();
     void changedSourceAndDamagedResultAreNotSkipped();
     void sourceMarkerMatchesIndependentDigest();
+    void largePngPreservesPixelsAndFingerprint();
+    void largePngMissingEndCannotPublish();
     void rejectsSourcesChangedAfterPlanning();
     void repeatedSelectionsAndGapsDoNotDuplicateOutput();
     void longConflictNamesRemainUsableAcrossRuns();
@@ -492,6 +497,79 @@ void TestImageConverter::sourceMarkerMatchesIndependentDigest()
         QCOMPARE(reader.size(), photo.size());
         QCOMPARE(reader.text(QStringLiteral("ConvertedSHA256")), QString::fromLatin1(expected.toHex()));
     }
+}
+
+void TestImageConverter::largePngPreservesPixelsAndFingerprint()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    for (auto format : {QImage::Format_RGB32, QImage::Format_ARGB32}) {
+        QImage photo(1501, 773, format);
+        const int density = photo.hasAlphaChannel() ? 11811 : 3000;
+        photo.setDotsPerMeterX(density);
+        photo.setDotsPerMeterY(density);
+        QRandomGenerator random(41);
+        for (int y = 0; y < photo.height(); ++y) {
+            auto *pixels = reinterpret_cast<QRgb *>(photo.scanLine(y));
+            for (int x = 0; x < photo.width(); ++x) {
+                pixels[x] = random.generate() | (photo.hasAlphaChannel() ? 0u : 0xff000000u);
+            }
+        }
+        const auto name = QStringLiteral("📷 фото  %1_") + QString::number(format) + ".png";
+        const auto path = directory.filePath(name);
+        QVERIFY(photo.save(path));
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::Append));
+        QCOMPARE(input.write(QByteArray(65000, 't')), qint64(65000));
+        input.close();
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QVERIFY(PngRows::supported(input.peek(62)));
+        const auto digest = QCryptographicHash::hash(
+            name.toCaseFolded().toUtf8() + '\0' + input.readAll(), QCryptographicHash::Sha256);
+        input.close();
+        const auto plan = ImageConverter::plan({path});
+        QCOMPARE(plan.items.size(), 1);
+        const auto output = plan.items.first().outputPath;
+        const auto result = ImageConverter::convert(path, output);
+        QVERIFY2(result.ok(), qPrintable(result.error));
+        QVERIFY(result.published.matches(output));
+        QImageReader reader(output);
+        QCOMPARE(reader.size(), photo.size());
+        QCOMPARE(reader.text("ConvertedFrom"), name.simplified());
+        QCOMPARE(reader.text("ConvertedSHA256"), QString::fromLatin1(digest.toHex()));
+        QCOMPARE(ImageConverter::plan({path}).alreadyConvertedCount, 1);
+        QImage white(photo.size(), QImage::Format_RGB32);
+        white.fill(Qt::white);
+        white.setDotsPerMeterX(photo.dotsPerMeterX());
+        white.setDotsPerMeterY(photo.dotsPerMeterY());
+        QPainter painter(&white);
+        painter.drawImage(0, 0, photo);
+        painter.end();
+        const auto reference = directory.filePath(QString::number(format) + "-reference.jpg");
+        QImageWriter writer(reference, "jpg");
+        writer.setQuality(95);
+        writer.setOptimizedWrite(true);
+        QVERIFY(writer.write(white));
+        const QImage actual(output), expected(reference);
+        QCOMPARE(actual, expected);
+        QCOMPARE(actual.dotsPerMeterX(), expected.dotsPerMeterX());
+        QCOMPARE(actual.dotsPerMeterY(), expected.dotsPerMeterY());
+    }
+}
+
+void TestImageConverter::largePngMissingEndCannotPublish()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(1501, 773, QImage::Format_RGB32);
+    photo.fill(Qt::red);
+    const auto source = directory.filePath("truncated.png");
+    QVERIFY(photo.save(source));
+    QVERIFY(QFile::resize(source, QFileInfo(source).size() - 12));
+    const auto result = ImageConverter::convert(source, directory.filePath("truncated.jpg"));
+    QVERIFY(!result.ok());
+    QVERIFY(!result.published.valid);
+    QCOMPARE(QDir(directory.path()).entryList(QDir::Files | QDir::Hidden), QStringList {"truncated.png"});
 }
 
 void TestImageConverter::rejectsSourcesChangedAfterPlanning()

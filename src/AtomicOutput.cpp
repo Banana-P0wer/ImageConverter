@@ -160,6 +160,33 @@ qint64 AtomicOutput::writeData(const char *data, qint64 size)
     return written;
 }
 
+// A streaming encoder can finish the source fingerprint only after reading
+// the last scanline. Fill its reserved bytes while the file is private.
+bool AtomicOutput::fillHeader(qint64 offset, const QByteArray &bytes)
+{
+    if (!handle_ || failed_ || cancelled()) {
+        return false;
+    }
+    LARGE_INTEGER end {}, position {};
+    if (!SetFilePointerEx(handle_, position, &end, FILE_CURRENT)) {
+        return systemError(GetLastError());
+    }
+    if (offset < 0 || offset > end.QuadPart - bytes.size()) {
+        return systemError(ERROR_INVALID_PARAMETER);
+    }
+    position.QuadPart = offset;
+    if (!SetFilePointerEx(handle_, position, nullptr, FILE_BEGIN)) {
+        return systemError(GetLastError());
+    }
+    if (writeData(bytes.constData(), bytes.size()) != bytes.size()) {
+        return false;
+    }
+    if (!SetFilePointerEx(handle_, end, nullptr, FILE_BEGIN)) {
+        return systemError(GetLastError());
+    }
+    return true;
+}
+
 bool AtomicOutput::commit(const QDateTime &modified, FileStamp *published)
 {
     if (!handle_ || failed_ || cancelled()) {
