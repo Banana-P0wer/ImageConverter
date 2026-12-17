@@ -5,6 +5,7 @@
 #include "JpegEncoder.h"
 #include "JpegRows.h"
 #include "PngRows.h"
+#include "WebpImage.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -193,14 +194,10 @@ bool flattenOntoWhite(QImage &image, const std::atomic_bool *cancelRequested)
     return image.reinterpretAsFormat(QImage::Format_RGB32);
 }
 
-QString decodeForJpeg(QImageReader &reader, QImage &source, const std::atomic_bool *cancelRequested)
+QString prepareForJpeg(QImage &source, const std::atomic_bool *cancelRequested)
 {
-    source = reader.read();
     if (isCancelled(cancelRequested)) {
         return QStringLiteral("Отменено");
-    }
-    if (source.isNull()) {
-        return readErrorText(reader.error());
     }
 
     // Work in the decoded buffer itself: a second full-size copy doubles peak memory.
@@ -504,14 +501,16 @@ ConversionResult ImageConverter::convert(
         return {inputErrorText(status)};
     }
     HashedInput data(file, cancelRequested);
-    const bool stream = file.isPng() && PngRows::supported(file.peek(62));
+    const auto header = file.peek(62);
+    const bool stream = file.isPng() && PngRows::supported(header);
+    const auto webp = WebpImage::probe(header);
     // For large PNGs the header probe must not consume any fingerprint bytes.
     // The row decoder feeds the hash from byte zero after the size check.
     QImageReader reader(file.isPng() && !stream ? static_cast<QIODevice *>(&data) : &file);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
 
-    const QSize encodedSize = reader.size();
+    const QSize encodedSize = webp.size.isEmpty() ? reader.size() : webp.size;
     if (encodedSize.isEmpty()) {
         return {readErrorText(reader.error())};
     }
@@ -522,7 +521,8 @@ ConversionResult ImageConverter::convert(
         return {QStringLiteral("Для JPEG допустимо не более 65 500 пикселей по стороне")};
     }
 
-    const bool animated = file.animatedPng() || (reader.supportsAnimation() && reader.imageCount() > 1);
+    const bool animated = file.animatedPng()
+        || (webp.size.isEmpty() && reader.supportsAnimation() && reader.imageCount() > 1);
     if (file.isJpeg()) {
         // A JPEG with a misleading extension can reach the converter. Never
         // recycle it on the basis of an image recovered with missing rows.
@@ -543,7 +543,13 @@ ConversionResult ImageConverter::convert(
                 : ConversionResult {QStringLiteral("Не удалось прочитать PNG")};
         }
     } else {
-        const auto error = decodeForJpeg(reader, source, cancelRequested);
+        source = webp.size.isEmpty() ? reader.read() : webp.decode(data, encodedSize, cancelRequested);
+        if (source.isNull()) {
+            return isCancelled(cancelRequested) ? cancelledResult
+                : ConversionResult {webp.size.isEmpty() ? readErrorText(reader.error())
+                                                        : QStringLiteral("Не удалось прочитать WebP")};
+        }
+        const auto error = prepareForJpeg(source, cancelRequested);
         if (!error.isEmpty()) {
             return {error};
         }

@@ -1,6 +1,7 @@
 #include "ImageConverter.h"
 #include "RecycleBin.h"
 #include "PngRows.h"
+#include "WebpImage.h"
 
 #include <QDir>
 #include <QCryptographicHash>
@@ -18,6 +19,7 @@ class TestImageConverter final : public QObject {
     Q_OBJECT
 
 private slots:
+    void incrementalWebpPreservesTransparencyAndRejectsShortReads();
     void convertsPngToRealJpegWithoutResizing();
     void detectsContentInsteadOfTrustingExtension();
     void skipsExistingRealJpeg();
@@ -48,6 +50,43 @@ private slots:
     void ignoresOnlyRootResultsAndRejectsEscapingPaths();
     void groupedOutputDoesNotFollowJunctions();
 };
+
+void TestImageConverter::incrementalWebpPreservesTransparencyAndRejectsShortReads()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(723, 401, QImage::Format_ARGB32);
+    QRandomGenerator random(41);
+    for (int y = 0; y < photo.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(photo.scanLine(y));
+        for (int x = 0; x < photo.width(); ++x) {
+            line[x] = random.generate();
+        }
+    }
+    for (int quality : {85, 100}) {
+        const auto path = directory.filePath(QString::number(quality) + ".webp");
+        QVERIFY(photo.save(path, "WEBP", quality));
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto webp = WebpImage::probe(input.peek(62));
+        QCOMPARE(webp.size, photo.size());
+        QVERIFY(webp.alpha);
+        const auto decoded = webp.decode(input, photo.size(), nullptr);
+        QCOMPARE(decoded, QImage(path).convertToFormat(QImage::Format_ARGB32));
+        QVERIFY(input.seek(0));
+        const auto reduced = webp.decode(input, {240, 133}, nullptr);
+        QCOMPARE(reduced.size(), QSize(240, 133));
+        QVERIFY(reduced.hasAlphaChannel());
+        const std::atomic_bool cancelled {true};
+        QVERIFY(input.seek(0));
+        QVERIFY(webp.decode(input, photo.size(), &cancelled).isNull());
+        QCOMPARE(input.pos(), qint64(0));
+        input.close();
+        QVERIFY(input.resize(input.size() / 2));
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QVERIFY(webp.decode(input, photo.size(), nullptr).isNull());
+    }
+}
 
 void TestImageConverter::convertsPngToRealJpegWithoutResizing()
 {

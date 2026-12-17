@@ -11,18 +11,21 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 find_package(Qt5 5.15 REQUIRED COMPONENTS Core Gui Widgets Test)
 find_package(JPEG REQUIRED)
 find_package(PNG REQUIRED)
+find_package(WebP CONFIG REQUIRED)
 
 add_library(converter_core
     src/AtomicOutput.cpp
     src/ImageInput.cpp
     src/PngRows.cpp
+    src/WebpImage.cpp
     src/JpegEncoder.cpp
     src/JpegRows.cpp
     src/ImageConverter.cpp
     src/RecycleBin.cpp
 )
 target_include_directories(converter_core PUBLIC src)
-target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui PRIVATE shell32 ole32 uuid bcrypt JPEG::JPEG PNG::PNG)
+target_link_libraries(converter_core PUBLIC Qt5::Core Qt5::Gui
+    PRIVATE shell32 ole32 uuid bcrypt JPEG::JPEG PNG::PNG WebP::webp)
 
 add_library(converter_ui
     src/BackgroundTask.cpp
