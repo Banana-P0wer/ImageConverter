@@ -36,6 +36,7 @@ private slots:
     void sourceMarkerMatchesIndependentDigest();
     void rejectsSourcesChangedAfterPlanning();
     void repeatedSelectionsAndGapsDoNotDuplicateOutput();
+    void longConflictNamesRemainUsableAcrossRuns();
     void ignoresOnlyRootResultsAndRejectsEscapingPaths();
 };
 
@@ -564,6 +565,31 @@ void TestImageConverter::repeatedSelectionsAndGapsDoNotDuplicateOutput()
     const auto second = ImageConverter::plan({path});
     QCOMPARE(second.alreadyConvertedCount, 1);
     QVERIFY(second.items.isEmpty());
+}
+
+void TestImageConverter::longConflictNamesRemainUsableAcrossRuns()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(20, 10, QImage::Format_RGB32);
+    photo.fill(Qt::cyan);
+    const auto base = QStringLiteral("📷").repeated(124) + QStringLiteral("ф");
+    const auto path = directory.filePath(base + ".png");
+    const auto existing = directory.filePath(base + ".jpg");
+    QVERIFY(photo.save(path));
+    QVERIFY(photo.save(existing));
+    const auto plan = ImageConverter::plan({path});
+    QCOMPARE(plan.items.size(), 1);
+    const QString output = plan.items.first().outputPath;
+    QVERIFY(output.endsWith("_converted.jpg"));
+    QVERIFY(QFileInfo(output).fileName().size() <= 255);
+    QCOMPARE(QString::fromUtf8(output.toUtf8()), output);
+    const auto result = ImageConverter::convert(path, output);
+    QVERIFY2(result.ok(), qPrintable(result.error));
+    QVERIFY(result.published.matches(output));
+    QCOMPARE(ImageConverter::plan({path}).alreadyConvertedCount, 1);
+    QVERIFY(QFile::rename(existing, directory.filePath("moved.jpg")));
+    QCOMPARE(ImageConverter::plan({path}).alreadyConvertedCount, 1);
 }
 
 void TestImageConverter::ignoresOnlyRootResultsAndRejectsEscapingPaths()

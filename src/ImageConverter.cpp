@@ -1,6 +1,7 @@
 #include "ImageConverter.h"
 #include "AtomicOutput.h"
 #include "ImageInput.h"
+#include "OutputName.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -232,16 +233,26 @@ QString outputPathFor(const QFileInfo &sourceInfo, const QString &outputDirector
             }
         }
     }
-    const auto conflicts = index[key].values(base.toCaseFolded());
+    // Use one stable abbreviated stem for all oversized collision suffixes.
+    // Even if an earlier number has been deleted, its successors are found.
+    const auto compact = outputStem(base, int(sizeof("_converted_2147483647.jpg") - 1));
+    auto conflicts = index[key].values(base.toCaseFolded());
+    if (compact != base) {
+        conflicts.append(index[key].values(compact.toCaseFolded()));
+    }
     for (const QString &path : conflicts) {
         if (isCancelled(cancel) || isPreviousOutput(path, sourceInfo, digest, cancel)) {
             return {};
         }
     }
     for (int attempt = 0; !isCancelled(cancel); ++attempt) {
-        const QString candidate = attempt == 0 ? first : directory.absoluteFilePath(
-            base + (attempt == 1 ? QStringLiteral("_converted.jpg")
-                                 : QStringLiteral("_converted_%1.jpg").arg(attempt)));
+        QString candidate = first;
+        if (attempt > 0) {
+            const auto suffix = attempt == 1 ? QStringLiteral("_converted.jpg")
+                                              : QStringLiteral("_converted_%1.jpg").arg(attempt);
+            candidate = directory.absoluteFilePath(
+                (base.size() + suffix.size() <= 255 ? base : compact) + suffix);
+        }
         const QString folded = candidate.toCaseFolded();
         if (!reserved.contains(folded) && !QFileInfo::exists(candidate)) {
             reserved.insert(folded);
