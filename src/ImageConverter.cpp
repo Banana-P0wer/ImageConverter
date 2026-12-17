@@ -1,5 +1,6 @@
 #include "ImageConverter.h"
 #include "AtomicOutput.h"
+#include "ImageInput.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -33,6 +34,18 @@ const QString digestKey = QStringLiteral("ConvertedSHA256");
 bool isCancelled(const std::atomic_bool *cancelRequested)
 {
     return cancelRequested && cancelRequested->load();
+}
+
+QString inputErrorText(ImageInput::Status status)
+{
+    switch (status) {
+    case ImageInput::Status::Missing: return QStringLiteral("Файл не найден");
+    case ImageInput::Status::Unreadable: return QStringLiteral("Не удалось прочитать файл");
+    case ImageInput::Status::Incomplete: return QStringLiteral("Файл записан не полностью");
+    case ImageInput::Status::Cancelled: return QStringLiteral("Отменено");
+    case ImageInput::Status::Ready: return {};
+    }
+    return QStringLiteral("Не удалось прочитать файл");
 }
 
 // Qt ships its own messages in English only; the toolchain has no Qt translations.
@@ -312,9 +325,18 @@ ConversionPlan ImageConverter::plan(
             continue;
         }
         if (isJpegFormat(sourceInfo.suffix().toLatin1())) {
-            QImageReader reader(sourcePath);
+            ImageInput file(sourcePath, cancelRequested);
+            const auto status = file.prepare();
+            if (status == ImageInput::Status::Cancelled) {
+                break;
+            }
+            if (status != ImageInput::Status::Ready) {
+                result.addError(QStringLiteral("%1 — %2").arg(sourceInfo.fileName(), inputErrorText(status)));
+                continue;
+            }
+            QImageReader reader(&file);
             reader.setDecideFormatFromContent(true);
-            if (isJpegFormat(reader.format()) && !reader.size().isEmpty()) {
+            if (file.isJpeg() && isJpegFormat(reader.format()) && !reader.size().isEmpty()) {
                 // Output of an earlier run is not one of the user's pictures.
                 if (reader.text(convertedFromKey).isEmpty()) {
                     ++result.alreadyJpegCount;
@@ -349,7 +371,12 @@ ConversionResult ImageConverter::convert(
 
     const QFileInfo input(sourcePath);
     const FileStamp version = FileStamp::read(sourcePath);
-    QImageReader reader(sourcePath);
+    ImageInput file(sourcePath, cancelRequested);
+    const auto status = file.prepare();
+    if (status != ImageInput::Status::Ready) {
+        return {inputErrorText(status)};
+    }
+    QImageReader reader(&file);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
 
@@ -369,11 +396,11 @@ ConversionResult ImageConverter::convert(
         return cancelledResult;
     }
     QImage source = reader.read();
+    if (file.cancelled()) {
+        return cancelledResult;
+    }
     if (source.isNull()) {
         return {readErrorText(reader.error())};
-    }
-    if (isCancelled(cancelRequested)) {
-        return cancelledResult;
     }
 
     // Work in the decoded buffer itself: a second full-size copy doubles peak memory.

@@ -12,6 +12,7 @@ find_package(Qt5 5.15 REQUIRED COMPONENTS Core Gui Widgets Test)
 
 add_library(converter_core
     src/AtomicOutput.cpp
+    src/ImageInput.cpp
     src/ImageConverter.cpp
     src/RecycleBin.cpp
 )

@@ -28,6 +28,7 @@ private slots:
     void warnsWhenAnimationIsFlattened();
     void reportsReadErrorsInRussian();
     void rejectsImpossibleJpegBeforeDecoding();
+    void detectsTruncatedCameraJpeg();
     void recyclingRequiresUnchangedSourceAndOutput();
     void changedSourceAndDamagedResultAreNotSkipped();
     void repeatedSelectionsAndGapsDoNotDuplicateOutput();
@@ -349,6 +350,34 @@ void TestImageConverter::writesIntoResultsFolder()
     QCOMPARE(single.alreadyConvertedCount, 0);
     QCOMPARE(single.items.size(), 1);
     QCOMPARE(single.items[0].outputPath, root.filePath(QStringLiteral("sub/JPG/a.jpg")));
+}
+
+void TestImageConverter::detectsTruncatedCameraJpeg()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage photo(128, 128, QImage::Format_RGB32);
+    photo.fill(Qt::green);
+    const QString path = directory.filePath(QStringLiteral("camera.jpg"));
+    QVERIFY(photo.save(path));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadWrite));
+    // APP2 simulates a thumbnail containing its own end marker.
+    QByteArray bytes = file.readAll();
+    bytes.insert(2, QByteArray::fromHex("ffe20006ffd8ffd9"));
+    bytes.append("appended movie");
+    QVERIFY(file.resize(0));
+    QVERIFY(file.seek(0));
+    QCOMPARE(file.write(bytes), qint64(bytes.size()));
+    file.close();
+    QCOMPARE(ImageConverter::plan({path}).alreadyJpegCount, 1);
+    QVERIFY(file.resize(bytes.lastIndexOf(QByteArray::fromHex("ffd9")) - 4));
+    const auto plan = ImageConverter::plan({path});
+    QCOMPARE(plan.alreadyJpegCount, 0);
+    QCOMPARE(plan.errorCount, 1);
+    const QString output = directory.filePath(QStringLiteral("out.jpg"));
+    QVERIFY(!ImageConverter::convert(path, output).ok());
+    QVERIFY(!QFileInfo::exists(output));
 }
 
 void TestImageConverter::rejectsImpossibleJpegBeforeDecoding()
