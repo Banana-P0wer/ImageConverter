@@ -126,15 +126,9 @@ bool PngRows::read(uchar *row)
         if (hasAlpha()) {
             PngSamples::decodeRgba16(samples, row, width);
         } else if (format_ == QImage::Format_RGB32) {
-            auto *pixels = reinterpret_cast<QRgb *>(row);
-            for (int x = 0; x < width; ++x) {
-                const int v = PngSamples::sample16(samples, x);
-                pixels[x] = qRgb(v, v, v);
-            }
+            PngSamples::expandGray<true>(samples, row, width);
         } else {
-            for (int i = 0; i < width * 3; ++i) {
-                row[i] = uchar(PngSamples::sample16(samples, i));
-            }
+            PngSamples::decodeSamples16(samples, row, width * 3);
         }
     } else if (hasAlpha()) {
         PngSamples::decodeRgba8(row, size_.width());

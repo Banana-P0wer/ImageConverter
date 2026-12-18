@@ -22,6 +22,7 @@ class TestImageConverter final : public QObject {
 
 private slots:
     void alphaRowsPreserveRoundingAndPadding();
+    void opaqueRowsPreserveRoundingAndPadding();
     void deepAndGrayPngRowsMatchQt();
     void packedWebpMatchesFullJpeg();
     void incrementalWebpPreservesTransparencyAndRejectsShortReads();
@@ -57,6 +58,36 @@ private slots:
     void ignoresOnlyRootResultsAndRejectsEscapingPaths();
     void groupedOutputDoesNotFollowJunctions();
 };
+
+void TestImageConverter::opaqueRowsPreserveRoundingAndPadding()
+{
+    // A non-aligned source, all 16-bit values and both scalar tails.
+    constexpr int count = 65536 + 7;
+    QByteArray wide(count * 2 + 1, 0);
+    QByteArray expected(count, 0);
+    QByteArray rgb(count * 4 + 8, '!');
+    auto *src = reinterpret_cast<uchar *>(wide.data() + 1);
+    auto *pixels = reinterpret_cast<QRgb *>(rgb.data() + 4);
+    for (int i = 0; i < count; ++i) {
+        const auto value = quint16(i * 755);
+        qToBigEndian<quint16>(value, src + i * 2);
+        const int gray = (int(value) + 128) / 257;
+        expected[i] = char(gray);
+        pixels[i] = qRgb(gray, gray, gray);
+    }
+    QByteArray bytes(count + 2, '!');
+    PngSamples::decodeSamples16(src, reinterpret_cast<uchar *>(bytes.data() + 1), count);
+    QCOMPARE(bytes, '!' + expected + '!');
+    QByteArray out(rgb.size(), '!');
+    auto *line = reinterpret_cast<uchar *>(out.data() + 4);
+    PngSamples::expandGray<true>(src, line, count);
+    QCOMPARE(out, rgb);
+    out.fill('!');
+    out.replace(4, count, expected);
+    line = reinterpret_cast<uchar *>(out.data() + 4);
+    PngSamples::expandGray<false>(line, line, count);
+    QCOMPARE(out, rgb);
+}
 
 void TestImageConverter::alphaRowsPreserveRoundingAndPadding()
 {
